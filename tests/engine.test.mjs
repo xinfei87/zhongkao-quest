@@ -227,7 +227,7 @@ test('收关：连击按天累加，同日不重复加', () => {
 import { labForTopic } from '../src/labs.js';
 import { buildHintLevels } from '../src/engine/hints.js';
 import { pickVariantQuestion } from '../src/engine/backtrack.js';
-import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
+import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
 import { createTeacherShare, decodeTeacherShare } from '../src/store/teacherShare.js';
 import { encodeState } from '../src/store/sync.js';
 import { computeToday, computeTrend, computeTeacherUse, computeWeakTop, masteryHTML } from '../src/views/dashboard.js';
@@ -922,4 +922,21 @@ test('火山老师：追问走 Ark 接口，system 用追问版提示词', async
   assert.equal(body.messages[0].role, 'system');
   assert.ok(body.messages[0].content.includes('继续讨论'));
   assert.deepEqual(body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user']);
+});
+
+test('火山模型选型：默认 2.1-lite；精选列表含 Pro 与备选，无重复', () => {
+  assert.equal(TEACHER_ARK_DEFAULT_MODEL, 'doubao-seed-2.1-lite');
+  assert.ok(Array.isArray(TEACHER_ARK_MODELS) && TEACHER_ARK_MODELS.length >= 3);
+  const ids = TEACHER_ARK_MODELS.map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.includes(TEACHER_ARK_DEFAULT_MODEL));
+  assert.ok(ids.includes('doubao-seed-2.1-pro'));
+  for (const m of TEACHER_ARK_MODELS) {
+    assert.equal(typeof m.id, 'string');
+    assert.ok(m.id.length > 5);
+    assert.equal(typeof m.label, 'string');
+    assert.ok(m.label.length > 0);
+  }
+  const storage = memStore();
+  assert.equal(getArkModel(storage), TEACHER_ARK_DEFAULT_MODEL);
 });

@@ -3,7 +3,7 @@ import { weekStats } from '../engine/scheduler.js';
 import { saveState, resetProgress, exportState, replaceState } from '../store/local.js';
 import { encodeState, decodeState } from '../store/sync.js';
 import { createTeacherShare, stripStateForShare, TEACHER_SHARE_DAYS } from '../store/teacherShare.js';
-import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS, getTeacherProvider, saveTeacherProvider, hasArkKey, getArkKeySuffix, saveArkKey, saveArkModel, getArkModel, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_KEY_URL } from '../engine/teacher.js';
+import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS, getTeacherProvider, saveTeacherProvider, hasArkKey, getArkKeySuffix, saveArkKey, saveArkModel, getArkModel, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_KEY_URL } from '../engine/teacher.js';
 import { encryptSharedKey } from '../engine/siteauth.js';
 import { loadSubject } from '../data.js';
 import {
@@ -145,10 +145,16 @@ export function renderParent(app, root) {
         </div>
         <p class="hint" style="margin-top:8px" id="ai-ark-status">${hasArkKey(localStorage) ? `已填写：${esc(getArkKeySuffix(localStorage))}` : '未填写'}</p>
         <div class="btn-row" style="margin-top:10px">
-          <input class="answer-input" id="ai-ark-model" placeholder="模型（默认 doubao-seed-1-6-251015）" style="flex:2" value="${esc(getArkModel(localStorage))}" />
+          <select id="ai-ark-model" class="answer-input" style="flex:2">
+            ${TEACHER_ARK_MODELS.map((m) => `<option value="${esc(m.id)}"${getArkModel(localStorage) === m.id ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}
+            <option value="__custom__"${TEACHER_ARK_MODELS.some((m) => m.id === getArkModel(localStorage)) ? '' : ' selected'}>其他（手动输入模型名）</option>
+          </select>
           <button class="btn btn-sm" id="ai-ark-model-save">保存模型</button>
         </div>
-        <p class="hint" style="margin-top:8px">取 Key：<a href="${TEACHER_ARK_KEY_URL}" target="_blank" rel="noopener noreferrer">console.volcengine.com/ark</a> → API Key 管理 → 创建 API Key（只显示一次，丢了只能重建）。<b>模型要先在“开通管理”里开通 ${esc(TEACHER_ARK_DEFAULT_MODEL)}</b>，没开通会报 400。新账号每个模型通常有 50 万 token 免费额度（30 天），之后按量计费。</p>
+        <div class="btn-row" id="ai-ark-model-custom-row" style="margin-top:10px${TEACHER_ARK_MODELS.some((m) => m.id === getArkModel(localStorage)) ? ';display:none' : ''}">
+          <input class="answer-input" id="ai-ark-model-custom" placeholder="手动输入模型名或推理接入点 ID（ep- 开头）" style="flex:2" value="${esc(getArkModel(localStorage))}" />
+        </div>
+        <p class="hint" style="margin-top:8px">取 Key：<a href="${TEACHER_ARK_KEY_URL}" target="_blank" rel="noopener noreferrer">console.volcengine.com/ark</a> → API Key 管理 → 创建 API Key（只显示一次，丢了只能重建）。<b>模型要先在“开通管理”里开通</b>，没开通会报 400：讲题默认开 ${esc(TEACHER_ARK_DEFAULT_MODEL)}；想最准就再开 doubao-seed-2.1-pro（改作文用）；语音以后用 doubao-tts。新账号每个模型通常有 50 万 token 免费额度（30 天），之后按量计费，讲题一道约 2 厘钱。</p>
       </div>
       <div class="btn-row" style="margin-top:10px">
         <button class="btn btn-sm btn-ghost" id="ai-clear">清除当前老师的 Key</button>
@@ -336,8 +342,14 @@ export function renderParent(app, root) {
     root.querySelector('#ai-ark-status').textContent = `已填写：${getArkKeySuffix(localStorage)}`;
     toast('Key 已保存到这台设备');
   };
+  root.querySelector('#ai-ark-model').onchange = (e) => {
+    root.querySelector('#ai-ark-model-custom-row').style.display = e.target.value === '__custom__' ? '' : 'none';
+  };
   root.querySelector('#ai-ark-model-save').onclick = () => {
-    const model = root.querySelector('#ai-ark-model').value.trim() || TEACHER_ARK_DEFAULT_MODEL;
+    const sel = root.querySelector('#ai-ark-model').value;
+    const model = sel === '__custom__'
+      ? root.querySelector('#ai-ark-model-custom').value.trim() || TEACHER_ARK_DEFAULT_MODEL
+      : sel;
     saveArkModel(localStorage, model);
     toast('模型已保存：' + model);
   };

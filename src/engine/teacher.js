@@ -20,7 +20,19 @@ export const TEACHER_CACHE_PREFIX = 'zkq_teacher_';
 export const TEACHER_PROVIDER_LS = 'zkq_teacher_provider';
 export const TEACHER_ARK_KEY_LS = 'zkq_teacher_ark_key';
 export const TEACHER_ARK_MODEL_LS = 'zkq_teacher_ark_model';
-export const TEACHER_ARK_DEFAULT_MODEL = 'doubao-seed-1-6-251015';
+/** 火山老师默认模型：Seed 2.1 Lite——最新一代小模型，讲初三基础题够准、回得快
+ * （¥0.8/百万输入 + ¥2.7/百万输出；一道题约 ¥0.002，一天 20 次约 ¥0.04）。
+ * 作文批改（第二批）用 Seed 2.1 Pro（¥6 + ¥30，最准，一周才一篇，等得起）。
+ * 语音（第二批）用 doubao-tts。价格以方舟控制台为准。 */
+export const TEACHER_ARK_DEFAULT_MODEL = 'doubao-seed-2.1-lite';
+/** 家长入口下拉框里的精选模型：默认在最前，Pro 是“最准”档，其余是备选。
+ * 模型名以方舟控制台“开通管理”里显示的为准；调不通时改用该模型的推理接入点 ID（ep- 开头）。 */
+export const TEACHER_ARK_MODELS = [
+  { id: 'doubao-seed-2.1-lite', label: 'Seed 2.1 Lite（默认：快，讲基础题够准）' },
+  { id: 'doubao-seed-2.1-pro', label: 'Seed 2.1 Pro（最准：讲难题、改作文用，慢一点）' },
+  { id: 'doubao-seed-2.0-lite', label: 'Seed 2.0 Lite（均衡备选）' },
+  { id: 'doubao-seed-1-6-251015', label: 'Seed 1.6（老款备选）' },
+];
 export const TEACHER_ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
 export const TEACHER_ARK_KEY_URL = 'https://console.volcengine.com/ark';
 // V2.3：默认模型改成 gemini-3.5-flash-lite。2026-11-27 实测：老 Key 调
