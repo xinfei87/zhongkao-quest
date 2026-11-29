@@ -3,7 +3,7 @@ import { weekStats } from '../engine/scheduler.js';
 import { saveState, resetProgress, exportState, replaceState } from '../store/local.js';
 import { encodeState, decodeState } from '../store/sync.js';
 import { createTeacherShare, stripStateForShare, TEACHER_SHARE_DAYS } from '../store/teacherShare.js';
-import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS, getTeacherProvider, saveTeacherProvider, hasArkKey, getArkKeySuffix, saveArkKey, saveArkModel, getArkModel, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_KEY_URL } from '../engine/teacher.js';
+import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS, getTeacherProvider, saveTeacherProvider, hasArkKey, getArkKeySuffix, saveArkKey, saveArkModel, getArkModel, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_KEY_URL, testTeacherConnection, teacherTestMessage } from '../engine/teacher.js';
 import { encryptSharedKey } from '../engine/siteauth.js';
 import { loadSubject } from '../data.js';
 import {
@@ -124,6 +124,10 @@ export function renderParent(app, root) {
           <option value="ark">火山方舟 · 豆包（国内直连，推荐）</option>
         </select>
       </div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn btn-sm" id="ai-test">测试一下</button>
+      </div>
+      <p class="hint" style="margin-top:8px" id="ai-test-status">填好 Key 后点“测试一下”，马上就知道老师通不通，不用等孩子做错题才发现。</p>
       <div id="ai-gemini-box">
         <p class="hint" style="margin-top:10px">Gemini 免费版 API（BYOK：家长自己填 Key）。</p>
         <div class="btn-row" style="margin-top:10px">
@@ -319,6 +323,20 @@ export function renderParent(app, root) {
     saveTeacherProvider(localStorage, e.target.value);
     syncProviderBoxes();
     toast(e.target.value === 'ark' ? '已切换到火山方舟 · 豆包' : '已切换到 Gemini');
+  };
+  root.querySelector('#ai-test').onclick = async () => {
+    const btn = root.querySelector('#ai-test');
+    const status = root.querySelector('#ai-test-status');
+    btn.disabled = true;
+    status.textContent = '正在测试…（最多等 20 秒）';
+    try {
+      const result = await testTeacherConnection({ storage: localStorage });
+      status.textContent = teacherTestMessage(result);
+    } catch {
+      status.textContent = '测试没跑完，再点一次试试。';
+    } finally {
+      btn.disabled = false;
+    }
   };
   syncProviderBoxes();
   root.querySelector('#ai-save').onclick = () => {

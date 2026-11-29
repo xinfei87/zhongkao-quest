@@ -337,7 +337,7 @@ async function callGeminiApi({ key, model, systemText, contents, fetchImpl = fet
  * 换模型也没用。网络不通/超时也直接抛——换模型到不了同一个地址，不让孩子干等。
  * 链试完都没成，抛最后一个错误，调用方 catch 后回落到静态解析，页面绝不卡死。
  */
-async function callArkApi({ key, model, models, messages, fetchImpl = fetch, timeoutMs = 20000 }) {
+async function callArkApi({ key, model, models, messages, fetchImpl = fetch, timeoutMs = 20000, onModel } = {}) {
   // models 已是排好的轮换链（askTeacher 传进来），直接用；没传才按 model 现排一条。
   const chain = Array.isArray(models) && models.length
     ? models.slice(0, TEACHER_ARK_CHAIN_MAX)
@@ -363,7 +363,7 @@ async function callArkApi({ key, model, models, messages, fetchImpl = fetch, tim
     if (res.ok) {
       const data = await res.json();
       const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text) return text;
+      if (text) { onModel?.(m); return text; }
       lastError = new Error('EMPTY');
       continue;
     }
@@ -371,6 +371,94 @@ async function callArkApi({ key, model, models, messages, fetchImpl = fetch, tim
     if (!RETRYABLE.includes(res.status)) throw lastError;
   }
   throw lastError || new Error('EMPTY');
+}
+
+/* ================= 家长入口“测试一下” =================
+ * 填完 Key 不用等孩子做错题才发现通不通：点一下就发一句最小的试探
+ * （只问“请只回两个字：你好”，花不到 1 分钱），当场告诉你通没通、
+ * 没通是哪里的问题。返回 { ok, provider, model?, reply?, code? }，
+ * 从不抛错——任何失败都变成一个 code，界面直接显示中文原因。
+ */
+export function classifyTeacherTestError(error) {
+  const msg = error?.message || '';
+  if (msg === 'NO_KEY') return 'NO_KEY';
+  if (msg === 'RATE_LIMIT') return 'RATE_LIMIT';
+  if (msg === 'EMPTY') return 'EMPTY';
+  if (msg.startsWith('HTTP_')) {
+    const n = Number(msg.slice(5));
+    if (n === 401) return 'HTTP_401';
+    if (n === 400) return 'HTTP_400';
+    if (n === 402) return 'HTTP_402';
+    if (n === 404) return 'HTTP_404';
+    if (n >= 500 && n < 600) return 'HTTP_5xx';
+    return msg;
+  }
+  if (error instanceof TypeError || error?.name === 'AbortError') return 'NETWORK';
+  return 'UNKNOWN';
+}
+
+export async function testTeacherConnection({ storage, fetchImpl = fetch, timeoutMs = 20000 } = {}) {
+  const provider = getTeacherProvider(storage);
+  try {
+    if (provider === 'ark') {
+      const key = requireArkKey(storage);
+      let usedModel = null;
+      const text = await callArkApi({
+        key,
+        models: buildArkModelChain(getArkModel(storage)),
+        messages: [
+          { role: 'system', content: '你是一名初中老师。' },
+          { role: 'user', content: '请只回两个字：你好' },
+        ],
+        fetchImpl, timeoutMs,
+        onModel: (m) => { usedModel = m; },
+      });
+      return { ok: true, provider, model: usedModel || getArkModel(storage), reply: text };
+    }
+    const key = requireTeacherKey(storage);
+    const model = getTeacherModel(storage);
+    const text = await callGeminiApi({
+      key, model,
+      systemText: '你是一名初中老师。',
+      contents: [{ role: 'user', parts: [{ text: '请只回两个字：你好' }] }],
+      fetchImpl, timeoutMs,
+    });
+    return { ok: true, provider, model, reply: text };
+  } catch (e) {
+    return { ok: false, provider, code: classifyTeacherTestError(e) };
+  }
+}
+
+/** 把一次测试结果翻译成家长看得懂的一句话（纯函数，方便单测）。 */
+export function teacherTestMessage(result) {
+  const isArk = result.provider === 'ark';
+  const name = isArk ? '火山方舟 · 豆包' : 'Gemini';
+  if (result.ok) {
+    const reply = (result.reply || '').replace(/\s+/g, '').slice(0, 12);
+    return `通了！${name}用 ${result.model} 回了一句${reply ? `：“${reply}”` : ''}。可以去做题了，错了点“问老师”就能讲。`;
+  }
+  switch (result.code) {
+    case 'NO_KEY': return '还没填 Key：先在上面粘贴 Key、点“保存 Key”，再点测试。';
+    case 'HTTP_401': return isArk
+      ? 'Key 不对：火山说这个 Key 不存在。请到控制台重新复制一遍 Key，注意别带空格、别多粘字符；丢了只能重建一把新的。'
+      : 'Key 不对：谷歌说这个 Key 不存在。请到 AI Studio 重新复制一遍 Key。';
+    case 'HTTP_400': return isArk
+      ? '模型没开通或名字不对：链上的模型都报 400。请到控制台“开通管理”里确认主用模型已开通。'
+      : '模型名字不对：报 400，换一个模型再测。';
+    case 'HTTP_402': return '余额不足：火山说余额不够了。请到控制台看余额，免费额度用完要充值。';
+    case 'HTTP_404': return isArk
+      ? '模型名字不对：链上的模型都报 404。下拉框里换一个模型，保存后再测。'
+      : '模型名字不对：这个模型不存在，换一个再测。';
+    case 'RATE_LIMIT': return '调用太频繁：等一两分钟再点测试。';
+    case 'EMPTY': return '老师回了空话：再点一次测试试试。';
+    case 'NETWORK': return isArk
+      ? '这台设备连不上火山接口：请检查 iPad 的 Wi-Fi，或换个网络再试；也可以在 Safari 里打开 ark.cn-beijing.volces.com，看能不能打开。'
+      : '这台设备连不上谷歌：iPad 在国内直连不上谷歌是正常的，换火山方舟再测。';
+    case 'HTTP_5xx': return isArk
+      ? '火山那边出问题了（服务端错误），等一会儿再点测试。'
+      : '谷歌那边出问题了（服务端错误），等一会儿再点测试。';
+    default: return `测了一下，没拿到明确结果（${result.code || '未知'}），再点一次试试。`;
+  }
 }
 
 /* ================= V2.4 多轮讨论 =================
