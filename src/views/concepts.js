@@ -105,7 +105,7 @@ export async function renderConcepts(app, root) {
       </section>
       <section class="card">
         <div class="row-title">其他科目也在“先学”</div>
-        <div class="row-sub">英语单词先行（100 词起步表）；科学公式卡、语文默写正在按顺序排队，一个一个来。</div>
+        <div class="row-sub">英语单词先行（100 词起步表）；科学公式卡已经上线；语文默写正在按顺序排队，一个一个来。</div>
       </section>`;
     wireBack();
     const start = root.querySelector('#start');

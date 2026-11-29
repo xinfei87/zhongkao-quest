@@ -14,6 +14,7 @@ import { renderParent } from './views/parent.js';
 import { renderTeacher } from './views/teacher.js';
 import { renderWords } from './views/words.js';
 import { renderConcepts } from './views/concepts.js';
+import { renderScience } from './views/science.js';
 import { isSiteAuthed, markSiteAuthed, isSiteAccount, decryptSharedKey, loadSharedPack } from './engine/siteauth.js';
 import { hasAnyTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
 
@@ -170,6 +171,8 @@ const app = {
       case 'words': renderWords(this, view); break;
       // 概念先学：社会先学（一张卡 + 一道基础题考出来 → 间隔重复）
       case 'concepts': renderConcepts(this, view); break;
+      // 科学先学：公式卡先选公式、再代入算数；概念卡一张卡 + 一道基础题考出来
+      case 'science': renderScience(this, view); break;
       default: renderHome(this, view);
     }
   },

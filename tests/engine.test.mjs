@@ -10,6 +10,7 @@ import { buildSpeakPlan, detectLang, splitUtterances } from '../src/engine/reada
 import { defaultState, migrateProfile } from '../src/store/local.js';
 import { joinStarterWords, applyPlacement, todayWordPlan, recordWordCard, buildWordQuiz, wordStats, ensureWordDaily, countWordLearned, WORDS_PER_DAY, WORD_STARTER_TOTAL } from '../src/engine/words.js';
 import { todayConceptPlan, recordConceptCard, pickConceptCheckQuestion, conceptStats, ensureConceptDaily, countConceptLearned, CONCEPTS_PER_DAY, CONCEPT_TOTAL } from '../src/engine/concepts.js';
+import { todaySciencePlan, recordScienceCard, buildFormulaOptions, scienceStats, ensureScienceDaily, countScienceLearned, SCIENCE_PER_DAY, SCIENCE_TOTAL } from '../src/engine/science.js';
 
 test('朗读按中文和英文切换语言', () => {
   assert.equal(detectLang('选出正确答案'), 'zh-CN');
@@ -1452,4 +1453,125 @@ test('学概念：进度统计与当天计数', () => {
   assert.deepEqual(s.conceptDaily, { date: '2026-12-09', newLearned: 1, reviewed: 1 });
   ensureConceptDaily(s, '2026-12-10');
   assert.deepEqual(s.conceptDaily, { date: '2026-12-10', newLearned: 0, reviewed: 0 }, '换天清零');
+});
+
+const scienceFakeCards = [
+  { id: 'sci_001', subject: 'physics', kind: 'formula', topicId: 'cnp_003', title: '速度', formula: 'v = s / t', symbols: 'v 是速度，s 是路程，t 是时间', unit: 'm/s', example: { given: 's = 100m，t = 20s', ask: 'v 是多少？', vars: { s: 100, t: 20 }, expr: 's/t', answer: 5, unit: 'm/s' }, trick: '速度 = 路程 ÷ 时间。' },
+  { id: 'sci_002', subject: 'physics', kind: 'formula', topicId: 'cnp_026', title: '密度', formula: 'ρ = m / V', symbols: 'ρ 是密度，m 是质量，V 是体积', unit: 'g/cm³', example: { given: 'm = 200g，V = 100cm³', ask: 'ρ 是多少？', vars: { m: 200, V: 100 }, expr: 'm/V', answer: 2, unit: 'g/cm³' }, trick: '密度 = 质量 ÷ 体积。' },
+  { id: 'sci_016', subject: 'physics', kind: 'concept', topicId: 'cnp_017', title: '平面镜成像', what: '平面镜成的像是虚像，大小和物体相等。', why: '像和物关于镜面对称，做题先找对称点。', pitfall: '平面镜成虚像，不能用光屏承接。', trick: '等大、等距、垂直、对称。' },
+  { id: 'sci_021', subject: 'chemistry', kind: 'concept', topicId: 'cnk_j006', title: '氧气', what: '氧气的化学式是 O₂，两个氧原子抱团。', why: '氧气能助燃，铁丝在氧气里剧烈燃烧。', pitfall: '氧气本身不燃烧，它是帮助燃烧。', trick: 'O₂ 是两个氧抱团。' },
+];
+
+test('学科学：48 张卡真实数据——15 张物理公式卡 + 33 张概念卡，每张都有口诀且不超过 40 字', () => {
+  const cards = loadJSON('cards/science-cards.json');
+  assert.equal(cards.length, 48);
+  assert.equal(SCIENCE_TOTAL, 48);
+  assert.deepEqual(cards.map((c) => c.id), Array.from({ length: 48 }, (_, i) => `sci_${String(i + 1).padStart(3, '0')}`));
+  assert.equal(cards.filter((c) => c.kind === 'formula').length, 15);
+  assert.equal(cards.filter((c) => c.kind === 'concept').length, 33);
+  for (const c of cards) {
+    assert.ok(c.title && c.topicId && c.subject, `${c.id} 要有标题、考点、科目`);
+    assert.ok(c.trick && c.trick.length <= 40, `${c.id} 的口诀/怎么记要有一句、不超过 40 字`);
+    if (c.kind === 'formula') {
+      assert.ok(c.formula && c.symbols && c.unit, `${c.id} 公式卡要有公式、字母意思、单位`);
+      assert.ok(c.example && typeof c.example.answer === 'number', `${c.id} 公式卡要有数字例题`);
+      // 数字例题用 expr + vars 重新算一遍，必须等于 answer
+      const fn = new Function(...Object.keys(c.example.vars), `return ${c.example.expr};`);
+      const got = fn(...Object.values(c.example.vars));
+      assert.ok(Math.abs(got - c.example.answer) < 1e-9, `${c.id} 例题重算 ${got} != ${c.example.answer}`);
+    } else {
+      assert.ok(c.what && c.why && c.pitfall, `${c.id} 概念卡要有是什么、为什么重要、易错点`);
+      for (const k of ['what', 'why', 'pitfall']) assert.ok(c[k].length <= 40, `${c.id} 的 ${k} 不超过 40 字`);
+    }
+  }
+  // 口诀类技巧必须原样在卡里：化合价、金属活动性、凸透镜、血液循环
+  const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
+  assert.equal(byId.sci_024.trick, '一价氢氯钾钠银，二价氧钙钡镁锌；三铝四硅五价磷。');
+  assert.equal(byId.sci_031.trick, '钾钙钠镁铝，锌铁锡铅氢，铜汞银铂金。');
+  assert.equal(byId.sci_017.trick, '一倍焦距分虚实，二倍焦距分大小。');
+  assert.equal(byId.sci_043.trick, '左体右肺：左心室走体循环，右心室走肺循环。');
+});
+
+test('学科学：48 张卡的考点都在题库里，每个考点至少有一道基础题可考', () => {
+  const cards = loadJSON('cards/science-cards.json');
+  const topics = [
+    ...loadJSON('topics/physics.json'),
+    ...loadJSON('topics/chemistry.json'),
+    ...loadJSON('topics/biology.json'),
+  ];
+  const questions = [
+    ...loadJSON('questions/physics.json'),
+    ...loadJSON('questions/chemistry.json'),
+    ...loadJSON('questions/biology.json'),
+  ];
+  const topicIds = new Set(topics.map((t) => t.id));
+  for (const c of cards) {
+    assert.ok(topicIds.has(c.topicId), `${c.id} 的考点 ${c.topicId} 不在题库里`);
+    const q0 = pickConceptCheckQuestion(c.topicId, questions, 0);
+    assert.ok(q0, `${c.id} 的考点 ${c.topicId} 没有基础题可考`);
+    assert.equal(q0.difficulty, 'basic');
+  }
+});
+
+test('学科学：新档自带科学卡状态字段', () => {
+  const s = defaultState();
+  assert.deepEqual(s.scienceCards, {});
+  assert.equal(s.scienceDaily, null);
+});
+
+test('学科学：当天计划先复习到期的、再学 3 张新卡', () => {
+  const s = defaultState();
+  recordScienceCard(s, 'sci_001', true, '2026-11-29');
+  // sci_001 1 盒、3 天后到期：12-02 当天它就是复习项，排在新卡前面
+  const plan = todaySciencePlan(s, scienceFakeCards, '2026-12-02');
+  assert.deepEqual(plan.review.map((c) => c.id), ['sci_001']);
+  assert.deepEqual(plan.newCards.map((c) => c.id), ['sci_002', 'sci_016', 'sci_021']);
+  assert.equal(plan.newCards.length, SCIENCE_PER_DAY);
+});
+
+test('学科学：盒子间隔——考对升盒、错了回 0 盒、3 盒封顶', () => {
+  const s = defaultState();
+  recordScienceCard(s, 'sci_001', true, '2026-11-29');
+  assert.deepEqual(s.scienceCards.sci_001, { box: 1, due: '2026-12-02', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 1);
+  recordScienceCard(s, 'sci_001', true, '2026-12-02');
+  assert.deepEqual(s.scienceCards.sci_001, { box: 2, due: '2026-12-09', learnedAt: '2026-11-29' });
+  recordScienceCard(s, 'sci_001', true, '2026-12-09');
+  assert.deepEqual(s.scienceCards.sci_001, { box: 3, due: '2026-12-23', learnedAt: '2026-11-29' });
+  recordScienceCard(s, 'sci_001', true, '2026-12-23');
+  assert.equal(s.scienceCards.sci_001.box, 3, '3 盒封顶，不会再升');
+  assert.equal(s.scienceCards.sci_001.due, '2027-01-06');
+  recordScienceCard(s, 'sci_002', false, '2026-11-29');
+  assert.deepEqual(s.scienceCards.sci_002, { box: 0, due: '2026-11-30', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 4, '错了不给分，考对才给');
+});
+
+test('学科学：选公式题——4 个选项、恰好一个正确、同科目、不重复', () => {
+  const cards = loadJSON('cards/science-cards.json');
+  const card = cards.find((c) => c.id === 'sci_001');
+  const opts = buildFormulaOptions(card, cards);
+  assert.equal(opts.length, 4);
+  assert.equal(new Set(opts).size, 4, '选项不重复');
+  assert.ok(opts.includes('v = s / t'), '正确公式必须在选项里');
+  const byFormula = Object.fromEntries(cards.map((c) => [c.formula, c]));
+  assert.ok(opts.every((f) => byFormula[f].subject === 'physics'), '干扰项必须是同科目公式');
+  const chem = cards.find((c) => c.id === 'sci_021');
+  assert.equal(buildFormulaOptions(chem, cards), null, '化学没有公式卡，选公式题跳过');
+});
+
+test('学科学：进度统计与当天计数', () => {
+  const s = defaultState();
+  recordScienceCard(s, 'sci_001', true, '2026-11-29');
+  recordScienceCard(s, 'sci_002', true, '2026-11-29');
+  recordScienceCard(s, 'sci_001', true, '2026-12-02');
+  recordScienceCard(s, 'sci_001', true, '2026-12-09');
+  const st = scienceStats(s, 48, '2026-12-09');
+  assert.equal(st.learned, 2);
+  assert.equal(st.mastered, 1, 'sci_001 到 3 盒算掌握，sci_002 还在 1 盒');
+  assert.equal(st.dueToday, 1, 'sci_002 12-02 到期，12-09 当天待复习');
+  countScienceLearned(s, true, '2026-12-09');
+  countScienceLearned(s, false, '2026-12-09');
+  assert.deepEqual(s.scienceDaily, { date: '2026-12-09', newLearned: 1, reviewed: 1 });
+  ensureScienceDaily(s, '2026-12-10');
+  assert.deepEqual(s.scienceDaily, { date: '2026-12-10', newLearned: 0, reviewed: 0 }, '换天清零');
 });
