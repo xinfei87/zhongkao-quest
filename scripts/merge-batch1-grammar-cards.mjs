@@ -91,6 +91,11 @@ eng.chapters.splice(last7 + 1, 0, ...newChapters);
 index.totalTopics += TOPICS.length;
 index.totalQuestions += QUESTIONS.length;
 index.generatedAt = new Date().toISOString();
+// 版本与 sw.js 的 CACHE_VERSION 同步：首页版本行显示的就是这个值，家长靠它确认 iPad 已更新。
+const swText = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+const m = swText.match(/CACHE_VERSION\s*=\s*'([^']+)'/);
+if (!m) fail('sw.js 里找不到 CACHE_VERSION');
+index.version = m[1];
 write('data/index.json', index);
 
 // 语法学页 + 概念卡：新数据目录（界面后续再接）

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { judgeNumeric, judgeChoice, judgeShort, judge, inputCount } from '../src/engine/judge.js';
 import { diagnose, buildHardIndex, pickConfirmQuestion } from '../src/engine/backtrack.js';
 import { recordAnswer, buildSession, pickFocusTopic, groupByTopic, completeSession, markAnsweredOnce, weekStats, addDailyMinutes } from '../src/engine/scheduler.js';
-import { dayKey, addDays } from '../src/util.js';
+import { dayKey, addDays, formatUpdateTime, versionLine } from '../src/util.js';
 import { buildSpeakPlan, detectLang, splitUtterances } from '../src/engine/readaloud.js';
 import { defaultState, migrateProfile } from '../src/store/local.js';
 
@@ -816,4 +816,13 @@ test('旧 12 题档自动升到 21 题，配套 30 分钟升到 50 分钟，其�
   assert.deepEqual(migrateProfile({ dailyQuestions: 12, dailyGoalMinutes: 45 }), { dailyQuestions: 21, dailyGoalMinutes: 45 });
   assert.deepEqual(migrateProfile({ dailyQuestions: 5, dailyGoalMinutes: 30 }), { dailyQuestions: 5, dailyGoalMinutes: 30 });
   assert.deepEqual(migrateProfile({ dailyQuestions: 21, dailyGoalMinutes: 50 }), { dailyQuestions: 21, dailyGoalMinutes: 50 });
+});
+
+test('首页版本行：UTC 时间转成北京时间显示，缺字段时不渲染', () => {
+  assert.equal(formatUpdateTime('2026-11-29T10:39:03.065Z'), '2026-11-29 18:39');
+  assert.equal(formatUpdateTime(''), '');
+  assert.equal(formatUpdateTime('not-a-date'), '');
+  assert.equal(versionLine({ version: 'zkq-v6', generatedAt: '2026-11-29T10:39:03.065Z' }), '版本 zkq-v6 · 内容更新于 2026-11-29 18:39');
+  assert.equal(versionLine({ generatedAt: '2026-11-29T10:39:03.065Z' }), '内容更新于 2026-11-29 18:39');
+  assert.equal(versionLine({}), '');
 });
