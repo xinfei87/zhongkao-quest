@@ -11,6 +11,7 @@ import { defaultState, migrateProfile } from '../src/store/local.js';
 import { joinStarterWords, applyPlacement, todayWordPlan, recordWordCard, buildWordQuiz, wordStats, ensureWordDaily, countWordLearned, WORDS_PER_DAY, WORD_STARTER_TOTAL } from '../src/engine/words.js';
 import { todayConceptPlan, recordConceptCard, pickConceptCheckQuestion, conceptStats, ensureConceptDaily, countConceptLearned, CONCEPTS_PER_DAY, CONCEPT_TOTAL } from '../src/engine/concepts.js';
 import { todaySciencePlan, recordScienceCard, buildFormulaOptions, scienceStats, ensureScienceDaily, countScienceLearned, SCIENCE_PER_DAY, SCIENCE_TOTAL } from '../src/engine/science.js';
+import { todayRecitePlan, recordReciteCard, reciteStats, ensureReciteDaily, countReciteLearned, RECITE_PER_DAY, RECITE_TOTAL, compareReciteLines, applyBlanks } from '../src/engine/recite.js';
 
 test('朗读按中文和英文切换语言', () => {
   assert.equal(detectLang('选出正确答案'), 'zh-CN');
@@ -1574,4 +1575,123 @@ test('学科学：进度统计与当天计数', () => {
   assert.deepEqual(s.scienceDaily, { date: '2026-12-09', newLearned: 1, reviewed: 1 });
   ensureScienceDaily(s, '2026-12-10');
   assert.deepEqual(s.scienceDaily, { date: '2026-12-10', newLearned: 0, reviewed: 0 }, '换天清零');
+});
+
+const reciteFakeItems = [
+  { id: 'rec_001', topicId: 'cnc_j004', title: '观沧海', author: '曹操', kind: 'poem', lines: ['东临碣石，以观沧海。', '水何澹澹，山岛竦峙。'], gloss: '曹操登山看海。', blanks: [{ line: 0, word: '碣石' }, { line: 1, word: '澹澹' }], trick: '背法：先看海景，再看日月。' },
+  { id: 'rec_002', topicId: 'cnc_j004', title: '次北固山下', author: '王湾', kind: 'poem', lines: ['客路青山外，行舟绿水前。', '潮平两岸阔，风正一帆悬。'], gloss: '诗人在北固山下停船。', blanks: [{ line: 0, word: '青山' }, { line: 1, word: '一帆悬' }], trick: '背法：先写景，再写时。' },
+  { id: 'rec_003', topicId: 'cnc_j004', title: '闻王昌龄左迁龙标遥有此寄', author: '李白', kind: 'poem', lines: ['杨花落尽子规啼，闻道龙标过五溪。', '我寄愁心与明月，随君直到夜郎西。'], gloss: '李白听说好友被贬。', blanks: [{ line: 0, word: '子规啼' }, { line: 1, word: '明月' }], trick: '背法：明月是寄愁的信。' },
+];
+
+test('语文默写：A 批 25 首真实数据——七上 + 七下古诗词，每首都有白话解释、挖空点和背法', () => {
+  const items = loadJSON('recite/recite-items.json');
+  assert.equal(items.length, 25);
+  assert.equal(RECITE_TOTAL, 25);
+  assert.deepEqual(items.map((p) => p.id), Array.from({ length: 25 }, (_, i) => `rec_${String(i + 1).padStart(3, '0')}`));
+  assert.ok(items.every((p) => p.kind === 'poem'), 'A 批全是古诗词');
+  for (const p of items) {
+    assert.ok(p.title && p.author && p.topicId, `${p.id} 要有标题、作者、考点`);
+    assert.ok(Array.isArray(p.lines) && p.lines.length >= 2 && p.lines.every((l) => l.length > 0), `${p.id} 要有全文逐行`);
+    assert.ok(p.gloss && p.gloss.length <= 60, `${p.id} 白话解释不超过 60 字`);
+    assert.ok(p.trick && p.trick.length <= 40, `${p.id} 背法要有一句、不超过 40 字`);
+    assert.ok(p.blanks.length >= 2 && p.blanks.length <= 3, `${p.id} 挖空点 2-3 个`);
+    const lines = new Set(p.blanks.map((b) => b.line));
+    assert.equal(lines.size, p.blanks.length, `${p.id} 挖空点不能在同一行`);
+    for (const b of p.blanks) assert.ok(p.lines[b.line].includes(b.word), `${p.id} 挖空的词必须在那行里`);
+  }
+  // 背法类技巧必须原样在库里：天净沙、山重水复、落红
+  const byId = Object.fromEntries(items.map((p) => [p.id, p]));
+  assert.equal(byId.rec_004.trick, '背法：三句景，一句人，九个词串起来。');
+  assert.equal(byId.rec_020.trick, '背法：山重水复疑无路，柳暗花明又一村。');
+  assert.equal(byId.rec_021.trick, '背法：落红化作春泥，更护花。');
+});
+
+test('语文默写：25 首诗的考点都在语文题库里', () => {
+  const items = loadJSON('recite/recite-items.json');
+  const topics = loadJSON('topics/chinese.json');
+  const topicIds = new Set(topics.map((t) => t.id));
+  for (const p of items) assert.ok(topicIds.has(p.topicId), `${p.id} 的考点 ${p.topicId} 不在题库里`);
+});
+
+test('语文默写：新档自带默写状态字段', () => {
+  const s = defaultState();
+  assert.deepEqual(s.reciteCards, {});
+  assert.equal(s.reciteDaily, null);
+});
+
+test('语文默写：当天计划先复习到期的、再学 2 首新诗', () => {
+  const s = defaultState();
+  recordReciteCard(s, 'rec_001', true, '2026-11-29');
+  // rec_001 1 盒、3 天后到期：12-02 当天它就是复习项，排在新诗前面
+  const plan = todayRecitePlan(s, reciteFakeItems, '2026-12-02');
+  assert.deepEqual(plan.review.map((p) => p.id), ['rec_001']);
+  assert.deepEqual(plan.newItems.map((p) => p.id), ['rec_002', 'rec_003']);
+  assert.equal(plan.newItems.length, RECITE_PER_DAY);
+});
+
+test('语文默写：盒子间隔——默对升盒、错了回 0 盒、3 盒封顶', () => {
+  const s = defaultState();
+  recordReciteCard(s, 'rec_001', true, '2026-11-29');
+  assert.deepEqual(s.reciteCards.rec_001, { box: 1, due: '2026-12-02', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 1);
+  recordReciteCard(s, 'rec_001', true, '2026-12-02');
+  assert.deepEqual(s.reciteCards.rec_001, { box: 2, due: '2026-12-09', learnedAt: '2026-11-29' });
+  recordReciteCard(s, 'rec_001', true, '2026-12-09');
+  assert.deepEqual(s.reciteCards.rec_001, { box: 3, due: '2026-12-23', learnedAt: '2026-11-29' });
+  recordReciteCard(s, 'rec_001', true, '2026-12-23');
+  assert.equal(s.reciteCards.rec_001.box, 3, '3 盒封顶，不会再升');
+  assert.equal(s.reciteCards.rec_001.due, '2027-01-06');
+  recordReciteCard(s, 'rec_002', false, '2026-11-29');
+  assert.deepEqual(s.reciteCards.rec_002, { box: 0, due: '2026-11-30', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 4, '错了不给分，默对才给');
+});
+
+test('语文默写：打字默写逐字比对——标点不用管，错字、漏行、多打都算错', () => {
+  const lines = ['东临碣石，以观沧海。', '水何澹澹，山岛竦峙。'];
+  // 全对：标点、空格随便打
+  let cmp = compareReciteLines(lines, '东临碣石以观沧海\n水何澹澹山岛竦峙');
+  assert.equal(cmp.allOk, true);
+  // 错一个字
+  cmp = compareReciteLines(lines, '东临碣石，以观沧海。\n水何淡淡，山岛竦峙。');
+  assert.equal(cmp.allOk, false);
+  assert.equal(cmp.results[0].ok, true);
+  assert.equal(cmp.results[1].ok, false);
+  assert.equal(cmp.results[1].expected, '水何澹澹，山岛竦峙。');
+  // 漏一行
+  cmp = compareReciteLines(lines, '东临碣石，以观沧海。');
+  assert.equal(cmp.allOk, false);
+  assert.equal(cmp.results[1].typed, '');
+  // 多打一行
+  cmp = compareReciteLines(lines, '东临碣石，以观沧海。\n水何澹澹，山岛竦峙。\n幸甚至哉，歌以咏志。');
+  assert.equal(cmp.allOk, false);
+  assert.equal(cmp.extraLines.length, 1);
+  // 末尾多换行不算多打
+  cmp = compareReciteLines(lines, '东临碣石，以观沧海。\n水何澹澹，山岛竦峙。\n');
+  assert.equal(cmp.allOk, true);
+});
+
+test('语文默写：填空——挖空的词换成横线，原词留着点开看', () => {
+  const item = reciteFakeItems[0];
+  const rows = applyBlanks(item);
+  assert.equal(rows[0].text, '东临＿＿＿，以观沧海。');
+  assert.deepEqual(rows[0].blanks, ['碣石']);
+  assert.equal(rows[1].text, '水何＿＿＿，山岛竦峙。');
+  assert.deepEqual(rows[1].blanks, ['澹澹']);
+});
+
+test('语文默写：进度统计与当天计数', () => {
+  const s = defaultState();
+  recordReciteCard(s, 'rec_001', true, '2026-11-29');
+  recordReciteCard(s, 'rec_002', true, '2026-11-29');
+  recordReciteCard(s, 'rec_001', true, '2026-12-02');
+  recordReciteCard(s, 'rec_001', true, '2026-12-09');
+  const st = reciteStats(s, 25, '2026-12-09');
+  assert.equal(st.learned, 2);
+  assert.equal(st.mastered, 1, 'rec_001 到 3 盒算掌握，rec_002 还在 1 盒');
+  assert.equal(st.dueToday, 1, 'rec_002 12-02 到期，12-09 当天待复习');
+  countReciteLearned(s, true, '2026-12-09');
+  countReciteLearned(s, false, '2026-12-09');
+  assert.deepEqual(s.reciteDaily, { date: '2026-12-09', newLearned: 1, reviewed: 1 });
+  ensureReciteDaily(s, '2026-12-10');
+  assert.deepEqual(s.reciteDaily, { date: '2026-12-10', newLearned: 0, reviewed: 0 }, '换天清零');
 });

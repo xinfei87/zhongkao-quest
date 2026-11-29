@@ -9,6 +9,7 @@ import { loadSubject } from '../data.js';
 import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
 import { conceptStats, CONCEPT_TOTAL } from '../engine/concepts.js';
 import { scienceStats, SCIENCE_TOTAL } from '../engine/science.js';
+import { reciteStats, RECITE_TOTAL } from '../engine/recite.js';
 import {
   computeToday, todayCardHTML,
   computeMastery, masteryHTML,
@@ -106,6 +107,17 @@ export function renderParent(app, root) {
         return `<div class="row"><div class="row-main"><div class="row-title">科学卡 48 张（15 张物理公式卡 + 33 张概念卡）</div>
           <div class="row-sub">已学 ${ss.learned}/${ss.total} · 已掌握（3 盒） ${ss.mastered} 张 · 今天待复习 ${ss.dueToday} 张</div></div></div>
           <p class="hint" style="margin-top:8px">${sd ? `今天新学 ${sd.newLearned} 张、复习了 ${sd.reviewed} 张。` : '今天还没学科学卡。'}“掌握”指公式卡两步都考对、概念卡基础题考对、升到 3 盒；“这个我会了”的卡 3 天后会回来复查验证。</p>`;
+      })()}
+    </div>
+
+    <h2 class="sec-title">默写掌握（语文 · 先学）</h2>
+    <div class="card" style="padding:14px 18px">
+      ${(() => {
+        const rs = reciteStats(s, RECITE_TOTAL, dayKey());
+        const rd = s.reciteDaily?.date === dayKey() ? s.reciteDaily : null;
+        return `<div class="row"><div class="row-main"><div class="row-title">古诗词默写 25 首（七上 + 七下）</div>
+          <div class="row-sub">已学 ${rs.learned}/${rs.total} · 已掌握（3 盒） ${rs.mastered} 首 · 今天待复习 ${rs.dueToday} 首</div></div></div>
+          <p class="hint" style="margin-top:8px">${rd ? `今天新学 ${rd.newLearned} 首、复习了 ${rd.reviewed} 首。` : '今天还没默写。'}“掌握”指整首打字默写全对、升到 3 盒；“这个我会了”的诗 3 天后会回来打字复查验证。</p>`;
       })()}
     </div>
 

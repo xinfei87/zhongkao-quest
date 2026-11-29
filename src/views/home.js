@@ -3,6 +3,7 @@ import { pickSubject, weekStats } from '../engine/scheduler.js';
 import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
 import { conceptStats, CONCEPT_TOTAL } from '../engine/concepts.js';
 import { scienceStats, SCIENCE_TOTAL } from '../engine/science.js';
+import { reciteStats, RECITE_TOTAL } from '../engine/recite.js';
 import { saveState } from '../store/local.js';
 
 export function renderHome(app, root) {
@@ -105,6 +106,19 @@ export function renderHome(app, root) {
       </div>
     </section>
 
+    <section class="card" style="margin-top:12px">
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title">📝 先学：语文默写</div>
+          <div class="row-sub">${(() => {
+            const rs = reciteStats(s, RECITE_TOTAL, today);
+            return `25 首古诗词：填空过一遍、整首打字默写 · 已学 ${rs.learned}/${rs.total} · 已掌握 ${rs.mastered} 首 · 今天待复习 ${rs.dueToday} 首`;
+          })()}</div>
+        </div>
+        <button class="btn btn-sm" id="go-recite">开始默写</button>
+      </div>
+    </section>
+
     <h2 class="sec-title">这 7 天</h2>
     <div class="grid-3">
       <div class="stat"><b>${week.days}</b><span>练习天数</span></div>
@@ -136,6 +150,7 @@ export function renderHome(app, root) {
   root.querySelector('#go-words').onclick = () => app.go('words');
   root.querySelector('#go-concepts').onclick = () => app.go('concepts');
   root.querySelector('#go-science').onclick = () => app.go('science');
+  root.querySelector('#go-recite').onclick = () => app.go('recite');
 
   // V2：孩子档案引导（首次打开填一次）。没有密码，每天打开就是自己的进度。
   const obDone = root.querySelector('#ob-done');

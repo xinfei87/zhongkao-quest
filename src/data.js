@@ -86,6 +86,19 @@ export function loadScienceCards() {
   return scienceCardsPromise;
 }
 
+/** 语文默写（data/recite/recite-items.json：A 批 25 首七上 + 七下古诗词；B/C/D 批追加）。 */
+let reciteItemsPromise = null;
+export function loadReciteItems() {
+  if (!reciteItemsPromise) {
+    reciteItemsPromise = (async () => {
+      const index = await loadIndex();
+      const v = String(index.generatedAt || '').slice(0, 10).replace(/-/g, '');
+      return getJSON('recite/recite-items.json', v);
+    })();
+  }
+  return reciteItemsPromise;
+}
+
 export async function loadSubject(id) {
   if (cache.has(id)) return cache.get(id);
   const index = await loadIndex();
