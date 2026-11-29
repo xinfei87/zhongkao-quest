@@ -15,6 +15,7 @@ import { renderTeacher } from './views/teacher.js';
 import { renderWords } from './views/words.js';
 import { renderConcepts } from './views/concepts.js';
 import { renderScience } from './views/science.js';
+import { renderRecite } from './views/recite.js';
 import { isSiteAuthed, markSiteAuthed, isSiteAccount, decryptSharedKey, loadSharedPack } from './engine/siteauth.js';
 import { hasAnyTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
 
@@ -173,6 +174,8 @@ const app = {
       case 'concepts': renderConcepts(this, view); break;
       // 科学先学：公式卡先选公式、再代入算数；概念卡一张卡 + 一道基础题考出来
       case 'science': renderScience(this, view); break;
+      // 语文先学：古诗词默写（听一遍 → 填空过一遍 → 整首打字默写 → 逐字比对）
+      case 'recite': renderRecite(this, view); break;
       default: renderHome(this, view);
     }
   },

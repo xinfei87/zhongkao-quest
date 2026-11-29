@@ -2,7 +2,7 @@
 /* V2.7.1：后台刷新改走 cache:'reload'——GitHub Pages 的文件带 10 分钟 HTTP 缓存，
  * 不加 reload 时后台取回来的还是 HTTP 缓存里的旧版，越刷越旧（2026-11-27 晚 iPad
  * 上刷了很多次都还是旧登录页，就是这么卡住的）。 */
-const CACHE_VERSION = 'zkq-v15';
+const CACHE_VERSION = 'zkq-v16';
 const SHELL = [
   './',
   './index.html',
@@ -25,6 +25,7 @@ const SHELL = [
   './src/views/words.js',
   './src/views/concepts.js',
   './src/views/science.js',
+  './src/views/recite.js',
   './src/views/labs.js',
   './src/views/me.js',
   './src/views/rewards.js',
@@ -32,10 +33,12 @@ const SHELL = [
   './src/engine/words.js',
   './src/engine/concepts.js',
   './src/engine/science.js',
+  './src/engine/recite.js',
   './data/index.json',
   './data/question-groups.json',
   './data/concept-cards/society-concept-cards.json',
   './data/cards/science-cards.json',
+  './data/recite/recite-items.json',
   './data/words/english-words.json',
   './data/words/english-starter-100.json',
 ];
