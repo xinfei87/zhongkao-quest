@@ -8,6 +8,7 @@ import { encryptSharedKey } from '../engine/siteauth.js';
 import { loadSubject } from '../data.js';
 import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
 import { conceptStats, CONCEPT_TOTAL } from '../engine/concepts.js';
+import { scienceStats, SCIENCE_TOTAL } from '../engine/science.js';
 import {
   computeToday, todayCardHTML,
   computeMastery, masteryHTML,
@@ -94,6 +95,17 @@ export function renderParent(app, root) {
         return `<div class="row"><div class="row-main"><div class="row-title">社会概念卡 90 张</div>
           <div class="row-sub">已学 ${cs.learned}/${cs.total} · 已掌握（3 盒） ${cs.mastered} 张 · 今天待复习 ${cs.dueToday} 张</div></div></div>
           <p class="hint" style="margin-top:8px">${cd ? `今天新学 ${cd.newLearned} 张、复习了 ${cd.reviewed} 张。` : '今天还没学概念卡。'}“掌握”指一张卡的基础题考对、升到 3 盒；“这个我会了”的卡 3 天后会回来用基础题复查验证。</p>`;
+      })()}
+    </div>
+
+    <h2 class="sec-title">科学掌握（科学 · 先学）</h2>
+    <div class="card" style="padding:14px 18px">
+      ${(() => {
+        const ss = scienceStats(s, SCIENCE_TOTAL, dayKey());
+        const sd = s.scienceDaily?.date === dayKey() ? s.scienceDaily : null;
+        return `<div class="row"><div class="row-main"><div class="row-title">科学卡 48 张（15 张物理公式卡 + 33 张概念卡）</div>
+          <div class="row-sub">已学 ${ss.learned}/${ss.total} · 已掌握（3 盒） ${ss.mastered} 张 · 今天待复习 ${ss.dueToday} 张</div></div></div>
+          <p class="hint" style="margin-top:8px">${sd ? `今天新学 ${sd.newLearned} 张、复习了 ${sd.reviewed} 张。` : '今天还没学科学卡。'}“掌握”指公式卡两步都考对、概念卡基础题考对、升到 3 盒；“这个我会了”的卡 3 天后会回来复查验证。</p>`;
       })()}
     </div>
 

@@ -73,6 +73,19 @@ export function loadConceptCards() {
   return conceptCardsPromise;
 }
 
+/** 科学卡（data/cards/science-cards.json，48 张：物理公式卡 15 张 + 概念卡 33 张）。 */
+let scienceCardsPromise = null;
+export function loadScienceCards() {
+  if (!scienceCardsPromise) {
+    scienceCardsPromise = (async () => {
+      const index = await loadIndex();
+      const v = String(index.generatedAt || '').slice(0, 10).replace(/-/g, '');
+      return getJSON('cards/science-cards.json', v);
+    })();
+  }
+  return scienceCardsPromise;
+}
+
 export async function loadSubject(id) {
   if (cache.has(id)) return cache.get(id);
   const index = await loadIndex();

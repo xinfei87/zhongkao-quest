@@ -29,6 +29,8 @@ export function defaultState() {
     wordDaily: null,        // 英语单词当天 {date, newLearned, reviewed}
     conceptCards: {},       // 社会概念卡：topicId -> {box, due, learnedAt}（一张卡 + 一道基础题考出来）
     conceptDaily: null,     // 社会概念卡当天 {date, newLearned, reviewed}
+    scienceCards: {},       // 科学卡：cardId -> {box, due, learnedAt}（公式卡选公式+算数，概念卡一张卡+一道基础题）
+    scienceDaily: null,     // 科学卡当天 {date, newLearned, reviewed}
     rewards: [
       { id: 'r1', title: '周末多玩 30 分钟游戏', cost: 120 },
       { id: 'r2', title: '选一部电影全家一起看', cost: 200 },
