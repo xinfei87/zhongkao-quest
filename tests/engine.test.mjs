@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { judgeNumeric, judgeChoice, judgeShort, judge, inputCount } from '../src/engine/judge.js';
-import { diagnose, buildHardIndex, pickConfirmQuestion } from '../src/engine/backtrack.js';
+import { diagnose, buildHardIndex, pickConfirmQuestion, pickVariantQuestion } from '../src/engine/backtrack.js';
+import { buildGroupsIndex, isHidden, isPickable, EMPTY_GROUPS } from '../src/engine/groups.js';
+import { sequenceRatio } from '../scripts/build-question-groups.mjs';
 import { recordAnswer, buildSession, pickFocusTopic, groupByTopic, completeSession, markAnsweredOnce, weekStats, addDailyMinutes } from '../src/engine/scheduler.js';
 import { dayKey, addDays, formatUpdateTime, versionLine } from '../src/util.js';
 import { buildSpeakPlan, detectLang, splitUtterances } from '../src/engine/readaloud.js';
@@ -226,8 +228,7 @@ test('收关：连击按天累加，同日不重复加', () => {
 // ---- V2：实验室匹配（全量审计后的收紧规则） ----
 import { labForTopic } from '../src/labs.js';
 import { buildHintLevels } from '../src/engine/hints.js';
-import { pickVariantQuestion } from '../src/engine/backtrack.js';
-import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey } from '../src/engine/teacher.js';
+import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_CHAIN_MAX, buildArkModelChain, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
 import { createTeacherShare, decodeTeacherShare } from '../src/store/teacherShare.js';
 import { encodeState } from '../src/store/sync.js';
 import { computeToday, computeTrend, computeTeacherUse, computeWeakTop, masteryHTML } from '../src/views/dashboard.js';
@@ -825,4 +826,313 @@ test('首页版本行：UTC 时间转成北京时间显示，缺字段时不渲�
   assert.equal(versionLine({ version: 'zkq-v6', generatedAt: '2026-11-29T10:39:03.065Z' }), '版本 zkq-v6 · 内容更新于 2026-11-29 18:39');
   assert.equal(versionLine({ generatedAt: '2026-11-29T10:39:03.065Z' }), '内容更新于 2026-11-29 18:39');
   assert.equal(versionLine({}), '');
+});
+
+test('火山老师：提供商默认 gemini；切到 ark 后首问走 Ark 接口（Bearer 鉴权）', async () => {
+  const storage = memStore();
+  assert.equal(getTeacherProvider(storage), 'gemini');
+  saveTeacherProvider(storage, 'ark');
+  assert.equal(getTeacherProvider(storage), 'ark');
+  saveTeacherProvider(storage, 'bogus');
+  assert.equal(getTeacherProvider(storage), 'gemini');
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  assert.equal(getArkModel(storage), TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(hasAnyTeacherKey(storage), true);
+  assert.equal(isValidArkKey('11111111-2222-3333-4444-555555555555'), true);
+  assert.equal(isValidArkKey('太短'), false);
+
+  let seen = null;
+  const fakeFetch = async (url, opts) => {
+    seen = { url, opts };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: '先想第一步是什么。' } }] }),
+    };
+  };
+  const q = { id: 'q-ark1', prompt: 'I ___ a student.', answer: 'B', explanation: '略' };
+  const r = await askTeacher({ question: q, topicName: 'be 动词', myAnswer: 'D', storage, fetchImpl: fakeFetch });
+  assert.equal(r.text, '先想第一步是什么。');
+  assert.equal(r.cached, false);
+  assert.equal(seen.url, TEACHER_ARK_ENDPOINT);
+  assert.equal(seen.opts.headers.Authorization, 'Bearer 11111111-2222-3333-4444-555555555555');
+  const body = JSON.parse(seen.opts.body);
+  assert.equal(body.model, TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(body.messages[0].role, 'system');
+  assert.ok(body.messages[0].content.includes('一次只讲一步'));
+  assert.equal(body.messages[1].role, 'user');
+  assert.ok(body.messages[1].content.includes('I ___ a student.'));
+  // 第二次读缓存，不再发请求
+  const r2 = await askTeacher({ question: q, topicName: 'be 动词', myAnswer: 'D', storage, fetchImpl: fakeFetch });
+  assert.equal(r2.cached, true);
+});
+
+test('火山老师：没填 Ark Key 抛 NO_KEY；429 抛 RATE_LIMIT', async () => {
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-ark2', prompt: '题', answer: 'A' }, storage, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) }),
+    /NO_KEY/,
+  );
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-ark3', prompt: '题', answer: 'A' }, storage, fetchImpl: async () => ({ ok: false, status: 429 }) }),
+    /RATE_LIMIT/,
+  );
+  // 没开通模型报 400（ModelNotOpen）时抛 HTTP_400，不重试
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-ark4', prompt: '题', answer: 'A' }, storage, fetchImpl: async () => ({ ok: false, status: 400 }) }),
+    /HTTP_400/,
+  );
+});
+
+test('火山老师：追问把讨论记录转成 user/assistant 消息，system 在最前', () => {
+  const q = { id: 'q-ark5', prompt: '题', answer: 'A' };
+  const thread = [
+    { role: 'teacher', text: '你觉得第一步该先看什么？' },
+    { role: 'user', text: '先看主语。' },
+    { role: 'teacher', text: '对，主语是 I。' },
+    { role: 'user', text: '所以用 am？' },
+  ];
+  const msgs = buildArkMessages({ question: q, topicName: '考点', myAnswer: 'B', thread });
+  assert.equal(msgs[0].role, 'system');
+  assert.deepEqual(msgs.slice(1).map((m) => m.role), ['user', 'assistant', 'user', 'assistant', 'user']);
+  assert.ok(msgs[1].content.includes('题'));
+  assert.equal(msgs[2].content, '你觉得第一步该先看什么？');
+  assert.equal(msgs[5].content, '所以用 am？');
+  // 同一份 thread 转 Gemini contents 仍是 user/model 交替（回归）
+  const contents = buildTeacherFollowUpContents({ question: q, topicName: '考点', myAnswer: 'B', thread });
+  assert.deepEqual(contents.map((c) => c.role), ['user', 'model', 'user', 'model', 'user']);
+});
+
+test('火山老师：追问走 Ark 接口，system 用追问版提示词', async () => {
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  let seen = null;
+  const fakeFetch = async (url, opts) => {
+    seen = { url, opts };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '对，就是 am。' } }] }) };
+  };
+  const q = { id: 'q-ark6', prompt: '题', answer: 'A' };
+  const thread = [{ role: 'teacher', text: '先看主语。' }, { role: 'user', text: '主语是 I。' }];
+  const r = await askTeacherFollowUp({ question: q, topicName: '考点', myAnswer: 'B', thread, storage, fetchImpl: fakeFetch });
+  assert.equal(r.text, '对，就是 am。');
+  const body = JSON.parse(seen.opts.body);
+  assert.equal(body.messages[0].role, 'system');
+  assert.ok(body.messages[0].content.includes('继续讨论'));
+  assert.deepEqual(body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user']);
+});
+
+test('火山模型选型：默认 2.1-pro；精选列表含 Evolving/DeepSeek/Kimi，无重复', () => {
+  assert.equal(TEACHER_ARK_DEFAULT_MODEL, 'doubao-seed-2.1-pro');
+  assert.ok(Array.isArray(TEACHER_ARK_MODELS) && TEACHER_ARK_MODELS.length >= 6);
+  const ids = TEACHER_ARK_MODELS.map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.includes(TEACHER_ARK_DEFAULT_MODEL));
+  assert.ok(ids.includes('doubao-seed-evolving'));
+  assert.ok(ids.includes('deepseek-v4-pro'));
+  assert.ok(ids.includes('kimi-k3.1-pro'));
+  assert.ok(ids.includes('doubao-seed-2.1-lite'));
+  for (const m of TEACHER_ARK_MODELS) {
+    assert.equal(typeof m.id, 'string');
+    assert.ok(m.id.length > 5);
+    assert.equal(typeof m.label, 'string');
+    assert.ok(m.label.length > 0);
+  }
+  const storage = memStore();
+  assert.equal(getArkModel(storage), TEACHER_ARK_DEFAULT_MODEL);
+});
+
+test('火山轮换链：首选在最前、去重、最多 6 个', () => {
+  const chain = buildArkModelChain('deepseek-v4-pro');
+  assert.equal(chain[0], 'deepseek-v4-pro');
+  assert.equal(chain.length, TEACHER_ARK_CHAIN_MAX);
+  assert.equal(new Set(chain).size, chain.length);
+  assert.ok(chain.includes('doubao-seed-2.1-pro'));
+  const def = buildArkModelChain(TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(def[0], TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(def.length, TEACHER_ARK_CHAIN_MAX);
+  // 首选不在精选列表里时也放最前、不丢
+  const custom = buildArkModelChain('my-custom-model');
+  assert.equal(custom[0], 'my-custom-model');
+  assert.equal(custom.length, TEACHER_ARK_CHAIN_MAX);
+});
+
+test('火山轮换：主模型 429 后自动换下一个成功；网络异常不重试直接抛', async () => {
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  const seenModels = [];
+  const fakeFetch = async (url, opts) => {
+    const model = JSON.parse(opts.body).model;
+    seenModels.push(model);
+    if (model === TEACHER_ARK_DEFAULT_MODEL) return { ok: false, status: 429 };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '换了个老师来讲。' } }] }) };
+  };
+  const q = { id: 'q-chain1', prompt: '题', answer: 'A', explanation: '略' };
+  const r = await askTeacher({ question: q, topicName: '考点', myAnswer: 'B', storage, fetchImpl: fakeFetch });
+  assert.equal(r.text, '换了个老师来讲。');
+  assert.deepEqual(seenModels.slice(0, 2), [TEACHER_ARK_DEFAULT_MODEL, 'doubao-seed-evolving']);
+
+  // 网络异常：只试一次就抛，不轮换
+  let netCalls = 0;
+  const netFail = async () => { netCalls += 1; throw new TypeError('fetch failed'); };
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-chain2', prompt: '题', answer: 'A' }, storage, fetchImpl: netFail }),
+    /fetch failed/,
+  );
+  assert.equal(netCalls, 1);
+
+  // 401（Key 错了）：只试一次就抛，换模型也没用
+  let authCalls = 0;
+  const authFail = async () => { authCalls += 1; return { ok: false, status: 401 }; };
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-chain3', prompt: '题', answer: 'A' }, storage, fetchImpl: authFail }),
+    /HTTP_401/,
+  );
+  assert.equal(authCalls, 1);
+
+  // 链上全挂：抛最后一个错误
+  const allFail = async () => ({ ok: false, status: 500 });
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-chain4', prompt: '题', answer: 'A' }, storage, fetchImpl: allFail }),
+    /HTTP_500/,
+  );
+});
+
+// ---- 轮着显示（题组） ----
+test('轮着显示：相似度算法与 Python difflib 一致', () => {
+  // 数值是 Python difflib.SequenceMatcher(None, a, b).ratio() 的实测值
+  const cases = [
+    ['哪个单词的意思是「幽默的」？', '哪个单词的意思是「背景」？', 0.8148],
+    ['解方程 2(x-3)=4-(x+1)。（只填 x 的值）', '解方程 5(x+2)-3(2x-1)=4。（只填 x 的值）', 0.7241],
+    ['铸牢中华民族共同体意识的地位是什么？', '铸牢中华民族共同体意识的含义是？', 0.8235],
+    ['This is my desk. The pencil is mine.', 'This is my desk. The pencil is his.', 0.9296],
+    ['完全不同', '毫不相干的东西', 0.1818],
+    ['甲乙丙', '丁戊己庚', 0],
+  ];
+  for (const [a, b, expected] of cases) {
+    assert.ok(Math.abs(sequenceRatio(a, b) - expected) < 0.001, `${a} / ${b}`);
+  }
+  assert.equal(sequenceRatio('', ''), 1);
+  assert.equal(sequenceRatio('abc', ''), 0);
+});
+
+test('轮着显示：题组索引双向搭子、hidden 不进搭子', () => {
+  const g = buildGroupsIndex({ hidden: ['h1'], spacingPairs: [['a1', 'a2'], ['a2', 'a3'], ['h1', 'x1']] });
+  assert.ok(isHidden('h1', g));
+  assert.ok(!isHidden('a1', g));
+  assert.deepEqual([...g.mates.get('a2')].sort(), ['a1', 'a3']);
+  assert.deepEqual([...g.mates.get('a1')], ['a2']);
+  assert.equal(g.mates.has('h1'), false);
+  assert.equal(g.mates.has('x1'), false);
+  // 搭子在 blocked 里就不能选；hidden 永远不能选；其余都能选
+  assert.equal(isPickable('a1', g, new Set(['a2'])), false);
+  assert.equal(isPickable('a1', g, new Set(['a3'])), true);
+  assert.equal(isPickable('h1', g, new Set()), false);
+  assert.equal(isPickable('a1', EMPTY_GROUPS, new Set(['a2'])), true);
+});
+
+test('轮着显示：真数据文件——338 对、0 道真重复、4 道写作专题题干已写明单元', () => {
+  const groups = loadJSON('question-groups.json');
+  assert.equal(groups.version, 1);
+  assert.deepEqual(groups.hidden, []);
+  assert.equal(groups.spacingPairs.length, 338);
+  const all = {};
+  for (const file of readdirSync(join(DATA, 'questions')).filter((f) => f.endsWith('.json'))) {
+    for (const q of loadJSON(`questions/${file}`)) all[q.id] = q;
+  }
+  const topics = {};
+  for (const file of readdirSync(join(DATA, 'topics')).filter((f) => f.endsWith('.json'))) {
+    for (const t of loadJSON(`topics/${file}`)) topics[t.id] = t;
+  }
+  const seen = new Set();
+  for (const [a, b] of groups.spacingPairs) {
+    assert.ok(all[a] && all[b], `${a} / ${b} 要在库里`);
+    assert.equal(all[a].topicId, all[b].topicId, `${a} / ${b} 必须同考点`);
+    assert.notEqual(all[a].prompt, all[b].prompt, `${a} / ${b} 题干不能完全相同`);
+    const key = [a, b].sort().join('|');
+    assert.ok(!seen.has(key), `${key} 不能重复`);
+    seen.add(key);
+  }
+  // “本单元写作专题”一共 9 道题，分属不同单元、答案本来就不同，不是真重复；
+  // 题干已写明单元，混在一起做也不会含糊
+  const writing = {
+    cnc_j005_q1: '七年级上册第1单元',
+    cnc_j067_q1: '八年级上册第2单元',
+    cnc_j073_q1: '八年级上册第3单元',
+    cnc_j080_q1: '八年级上册第4单元',
+    cnc_j085_q1: '八年级上册第5单元',
+    cnc_j091_q1: '八年级上册第6单元',
+    cnc_j108_q1: '八年级下册第3单元',
+    cnc_j118_q1: '八年级下册第5单元',
+    cnc_j135_q1: '九年级上册第2单元',
+  };
+  for (const [id, unit] of Object.entries(writing)) {
+    assert.ok(all[id].prompt.includes(unit), `${id} 题干要写明${unit}`);
+  }
+  assert.notEqual(all.cnc_j080_q1.answer, all.cnc_j085_q1.answer);
+});
+
+test('轮着显示：组关时 hidden 不出、搭子不同关、搭子的搭子（最近做过）也不出', () => {
+  const topics = [
+    { id: 'T', chapter: 'c', grade: 7 },
+    { id: 'U', chapter: 'c', grade: 7 },
+  ];
+  const qs = [
+    mkQ('t1', 'T'), mkQ('t2', 'T'), mkQ('t3', 'T'),
+    mkQ('t4', 'T', 'standard'),
+    mkQ('u1', 'U'), mkQ('u2', 'U'),
+  ];
+  const groups = buildGroupsIndex({ hidden: ['t3'], spacingPairs: [['t1', 't2']] });
+  const state = { recent: [], topicStats: {}, wrongBook: [], flashcards: {} };
+  const s1 = buildSession({ subject: 'math', topics, questions: qs, state, size: 4, groups });
+  const ids1 = s1.questions.map((q) => q.id);
+  assert.equal(ids1.length, 4);
+  assert.ok(!ids1.includes('t3'), 'hidden 的题不能出');
+  assert.ok(!(ids1.includes('t1') && ids1.includes('t2')), '搭子不能同关');
+  // t2 最近做过：开场不能是 t1（t1 的搭子 t2 在 recent 里），t1 整关都不能出
+  const state2 = { recent: ['t2'], topicStats: {}, wrongBook: [], flashcards: {} };
+  const s2 = buildSession({ subject: 'math', topics, questions: qs, state: state2, size: 4, groups });
+  const ids2 = s2.questions.map((q) => q.id);
+  assert.ok(!ids2.includes('t1'), '搭子最近做过，这道也不能出');
+  assert.ok(!ids2.includes('t3'), 'hidden 的题不能出');
+  assert.equal(ids2.length, 4);
+});
+
+test('轮着显示：变式/确认题跳过 hidden 与 blocked 的搭子，回溯题也一样', () => {
+  const qbt = groupByTopic([
+    mkQ('v1', 'V'), mkQ('v2', 'V'), mkQ('v3', 'V'),
+    mkQ('w1', 'W'), mkQ('w2', 'W'),
+  ]);
+  const groups = buildGroupsIndex({ hidden: ['v3'], spacingPairs: [['v1', 'v2'], ['w1', 'w2']] });
+  // 变式：v1 是原题的搭子？不——blocked 里有 v1 时，v2 不能当变式
+  const variant = pickVariantQuestion({
+    topicId: 'V', questionsByTopic: qbt, excludeIds: ['v1'], groups, blockedIds: ['v1'],
+  });
+  assert.equal(variant, null);
+  // blocked 里没有 v1 时，v2 可以当变式；v3 是 hidden，永远跳过
+  const variant2 = pickVariantQuestion({
+    topicId: 'V', questionsByTopic: qbt, excludeIds: ['v1'], groups, blockedIds: [],
+  });
+  assert.equal(variant2.id, 'v2');
+  // 确认题同理
+  const confirm = pickConfirmQuestion({
+    topicId: 'V', questionsByTopic: qbt, excludeIds: ['v1'], groups, blockedIds: ['v1'],
+  });
+  assert.equal(confirm, null);
+  // 回溯：W 考点的题里 w1 在 blocked 里、w2 是 w1 的搭子，都不能出，只能出 w3
+  const diag = diagnose({
+    topicId: 'C', deps: [{ from: 'W', to: 'C', strength: 'hard' }],
+    questionsByTopic: groupByTopic([
+      mkQ('w1', 'W'), mkQ('w2', 'W'), mkQ('w3', 'W'),
+    ]),
+    topicById: { C: { id: 'C', name: 'C' }, W: { id: 'W', name: 'W', description: 'x' } },
+    groups, blockedIds: ['w1'],
+  });
+  assert.ok(diag);
+  assert.deepEqual(diag.questions.map((q) => q.id), ['w3']);
+  assert.ok(diag.questions.every((q) => q.id !== 'v3'), '回溯题不能是 hidden');
 });

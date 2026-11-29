@@ -17,6 +17,24 @@ export function loadIndex() {
   return indexPromise;
 }
 
+/** 轮着显示的题组数据（data/question-groups.json）：hidden + spacingPairs。
+ * 题库文件小，随科目一起懒加载；加载失败返回 null（当没有分组约束），页面不卡死。 */
+let groupsPromise = null;
+export async function loadQuestionGroups() {
+  if (!groupsPromise) {
+    groupsPromise = (async () => {
+      try {
+        const index = await loadIndex();
+        const v = String(index.generatedAt || '').slice(0, 10).replace(/-/g, '');
+        return await getJSON('question-groups.json', v);
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return groupsPromise;
+}
+
 export async function loadSubject(id) {
   if (cache.has(id)) return cache.get(id);
   const index = await loadIndex();

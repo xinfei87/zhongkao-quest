@@ -1,7 +1,8 @@
-import { loadIndex, loadSubject } from './data.js';
+import { loadIndex, loadSubject, loadQuestionGroups } from './data.js';
 import { loadState, saveState, replaceState } from './store/local.js';
 import { buildSession, pickSubject, groupByTopic, rotateSubject } from './engine/scheduler.js';
 import { pickVariantQuestion } from './engine/backtrack.js';
+import { buildGroupsIndex, isHidden } from './engine/groups.js';
 import { dayKey, toast } from './util.js';
 import { renderHome } from './views/home.js';
 import { renderChapters } from './views/chapters.js';
@@ -12,7 +13,7 @@ import { renderRewards } from './views/rewards.js';
 import { renderParent } from './views/parent.js';
 import { renderTeacher } from './views/teacher.js';
 import { isSiteAuthed, markSiteAuthed, isSiteAccount, decryptSharedKey, loadSharedPack } from './engine/siteauth.js';
-import { hasTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
+import { hasAnyTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
 
 const app = {
   state: loadState(),
@@ -26,7 +27,7 @@ const app = {
     const view = document.getElementById('view');
     // V2.5 全站口令门：没登录过、且本机没贴过 Key 时，先登录再进站。
     // 已登录过（zkq_auth）或本机已贴 Key（iPad）直接进站，不拦孩子做题。
-    if (!isSiteAuthed(localStorage) && !hasTeacherKey(localStorage)) {
+    if (!isSiteAuthed(localStorage) && !hasAnyTeacherKey(localStorage)) {
       this.renderLoginGate(view);
       return;
     }
@@ -197,7 +198,8 @@ const app = {
     this.state.today = { date: dayKey(), subject: subject.id, done: false };
     saveState(this.state);
     toast('正在准备题目…');
-    const d = await loadSubject(subject.id);
+    const [d, groupsRaw] = await Promise.all([loadSubject(subject.id), loadQuestionGroups()]);
+    const groups = buildGroupsIndex(groupsRaw);
     const session = buildSession({
       subject: subject.id,
       topics: d.topics,
@@ -205,6 +207,7 @@ const app = {
       state: this.state,
       chapter,
       size: size || this.state.profile.dailyQuestions || 4,
+      groups,
     });
     if (!session.questions.length) return toast('这一章暂时没有可用的题');
     // V2：记下本关主攻年级和考点，首页显示“主攻七年级 · 某某考点”
@@ -218,6 +221,7 @@ const app = {
       startedAt: Date.now(),
       mini: false,
       data: d,
+      groups,
     };
     saveState(this.state);
     this.go('quiz');
@@ -239,22 +243,30 @@ const app = {
     const count = new Map();
     pending.forEach((w) => count.set(w.subject, (count.get(w.subject) || 0) + 1));
     const subjectId = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
-    const d = await loadSubject(subjectId);
+    const [d, groupsRaw] = await Promise.all([loadSubject(subjectId), loadQuestionGroups()]);
+    const groups = buildGroupsIndex(groupsRaw);
     const byTopic = groupByTopic(d.questions);
     // V2：回炉优先出同考点变式题（背住原题答案是过不了关的），变式题带 variantOf
     // 指向原错题，答对了算到原错题头上；没有变式题时才回落到原题。
+    // 轮着显示：hidden 的原题直接跳过（不显示）；变式替原题再测，blocked 里
+    // 是已选的变式，不含原题本身。
+    const pickedIds = [];
     const questions = pending
       .filter((w) => w.subject === subjectId)
       .slice(0, 5)
       .map((w) => {
         const orig = d.questionsById.get(w.questionId);
-        if (!orig) return null;
+        if (!orig || isHidden(w.questionId, groups)) return null;
         const variant = pickVariantQuestion({
           topicId: w.topicId,
           questionsByTopic: byTopic,
-          excludeIds: [w.questionId],
+          excludeIds: [w.questionId, ...pickedIds],
+          groups,
+          blockedIds: pickedIds,
         });
-        return variant ? { ...variant, variantOf: w.questionId } : orig;
+        const q = variant ? { ...variant, variantOf: w.questionId } : orig;
+        pickedIds.push(q.id);
+        return q;
       })
       .filter(Boolean);
     if (!questions.length) return toast('错题对应的题目没找到');
@@ -271,6 +283,7 @@ const app = {
       startedAt: Date.now(),
       mini: false,
       data: d,
+      groups,
     };
     this.go('quiz');
   },

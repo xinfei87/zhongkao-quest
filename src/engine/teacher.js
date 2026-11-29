@@ -1,10 +1,14 @@
 /**
- * 在线“问老师”（V2，AI 讲解兜底）。
+ * 在线“问老师”（V2，AI 讲解兜底）。两个提供商：
+ * - Gemini（谷歌）：免费 Key，但 iPad 在国内直连不上 generativelanguage.googleapis.com；
+ * - 火山方舟 · 豆包（2026-11-29 起默认推荐）：国内直连，OpenAI 兼容接口，
+ *   模型 doubao-seed-1-6-251015，Key 在方舟控制台“API Key 管理”里建，
+ *   模型要先在“开通管理”里开通，没开通会报 ModelNotOpen（HTTP 400）。
  *
  * 安全红线（绝对不要碰）：
  * - 任何 API Key 都不许写进仓库、代码、提交历史。Key 只能由家长在家长入口手动粘贴，
  *   只保存在本机浏览器的 localStorage（键名见下），永不上传、不进 git、不进同步口令码。
- * - 请求只发给 Google Gemini 官方接口，只传：题目、选项、学生选的答案、正确答案、
+ * - 请求只发给 Google Gemini 或火山方舟官方接口，只传：题目、选项、学生选的答案、正确答案、
  *   已看过的提示级数、本题一句话解析。不传姓名、学校、设备信息等任何个人信息。
  * - 没填 Key、调用失败、超时、429 时，一律回落到静态解析，页面绝不卡死。
  * - 同一题的 AI 讲解做 localStorage 缓存（key 含 questionId），第二次直接读缓存，不重复花钱。
@@ -12,6 +16,45 @@
 export const TEACHER_KEY_LS = 'zkq_teacher_key';
 export const TEACHER_MODEL_LS = 'zkq_teacher_model';
 export const TEACHER_CACHE_PREFIX = 'zkq_teacher_';
+// 提供商：'gemini'（默认，老用户不动）或 'ark'（火山方舟 · 豆包）
+export const TEACHER_PROVIDER_LS = 'zkq_teacher_provider';
+export const TEACHER_ARK_KEY_LS = 'zkq_teacher_ark_key';
+export const TEACHER_ARK_MODEL_LS = 'zkq_teacher_ark_model';
+/** 火山老师默认模型：Seed 2.1 Pro——豆包最准的一档，讲题、改作文都用它。
+ * 飞哥 2026-11-29 定：省钱不是目的，提效才是目的。一道题约 ¥0.02，
+ * 一天 20 次约 ¥0.4，一个月约 ¥12；免费额度还够用很久（见轮换链）。
+ * 作文批改（第二批）同样走这条链；语音（第二批）用 doubao-tts。
+ * 价格以方舟控制台为准。 */
+export const TEACHER_ARK_DEFAULT_MODEL = 'doubao-seed-2.1-pro';
+/** 火山精选模型（飞哥 2026-11-29 已全部开通，各有 50 万 token 免费额度，
+ * Evolving 有 550 万；2.0-mini 只剩 11.4 万、已不用）。
+ * 既是家长入口下拉框的选项，也是轮换链的顺序：主模型额度用完/限流/挂了，
+ * 自动按这个顺序换下一个，家长不用管。模型名以控制台“开通管理”里显示的为准；
+ * 某个名字调不通会报 404，链会自动跳过它。 */
+export const TEACHER_ARK_MODELS = [
+  { id: 'doubao-seed-2.1-pro', label: 'Seed 2.1 Pro（默认：最准，讲题/改作文）' },
+  { id: 'doubao-seed-evolving', label: 'Seed Evolving（最新旗舰，免费额度最多）' },
+  { id: 'doubao-seed-2.1-turbo', label: 'Seed 2.1 Turbo（又快又准）' },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro（数学推理强）' },
+  { id: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro（中文强）' },
+  { id: 'doubao-seed-2.0-pro', label: 'Seed 2.0 Pro（旗舰备选）' },
+  { id: 'doubao-seed-2.1-lite', label: 'Seed 2.1 Lite（快，讲基础题够用）' },
+  { id: 'doubao-seed-2.0-lite', label: 'Seed 2.0 Lite（均衡备选）' },
+  { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash（快）' },
+  { id: 'glm-5.3-flash', label: 'GLM 5.3 Flash（快）' },
+];
+/** 轮换链最多试几个模型（首选 + 5 个备选），再多孩子等太久 */
+export const TEACHER_ARK_CHAIN_MAX = 6;
+/** 轮换链：首选放最前，后面按精选列表顺序补齐、去重。 */
+export function buildArkModelChain(primary) {
+  const list = [];
+  const push = (id) => { if (id && !list.includes(id) && list.length < TEACHER_ARK_CHAIN_MAX) list.push(id); };
+  push(primary);
+  for (const m of TEACHER_ARK_MODELS) push(m.id);
+  return list;
+}
+export const TEACHER_ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
+export const TEACHER_ARK_KEY_URL = 'https://console.volcengine.com/ark';
 // V2.3：默认模型改成 gemini-3.5-flash-lite。2026-11-27 实测：老 Key 调
 // gemini-2.5-flash-lite 直接 404（“no longer available to new users”，官方让改
 // 用 gemini-3.5-flash-lite），站里每次问老师都先白白撞一次 404 再回落，既慢又
@@ -65,6 +108,73 @@ export function getTeacherModel(storage) {
   } catch {
     return TEACHER_DEFAULT_MODEL;
   }
+}
+
+/** 当前老师走哪个提供商：'gemini' 或 'ark'；没设置过默认 gemini（老用户不动） */
+export function getTeacherProvider(storage) {
+  try {
+    return storage?.getItem?.(TEACHER_PROVIDER_LS)?.trim() === 'ark' ? 'ark' : 'gemini';
+  } catch {
+    return 'gemini';
+  }
+}
+
+export function saveTeacherProvider(storage, provider) {
+  try {
+    storage?.setItem?.(TEACHER_PROVIDER_LS, provider === 'ark' ? 'ark' : 'gemini');
+  } catch { /* 浏览器不让存就当没改，不报错 */ }
+}
+
+/** 火山 Key：方舟 API Key 是 UUID 样子；只做长度检查，真正校验靠调接口 */
+export function isValidArkKey(key) {
+  const k = typeof key === 'string' ? key.trim() : '';
+  return k.length >= 20;
+}
+
+/** 本机有没有存火山 Key（只做有无判断，绝不把 Key 值打出来） */
+export function hasArkKey(storage) {
+  try {
+    return Boolean(storage?.getItem?.(TEACHER_ARK_KEY_LS)?.trim());
+  } catch {
+    return false;
+  }
+}
+
+/** 两个提供商任一有 Key 就算有老师可用（做题页没 Key 提示、进站口令门共用） */
+export function hasAnyTeacherKey(storage) {
+  return hasTeacherKey(storage) || hasArkKey(storage);
+}
+
+/** 只给家长看火山 Key 的末 4 位（**** + 后 4 位），完整 Key 永远不显示 */
+export function getArkKeySuffix(storage) {
+  try {
+    const k = storage?.getItem?.(TEACHER_ARK_KEY_LS)?.trim() || '';
+    return k ? `****${k.slice(-4)}` : '';
+  } catch {
+    return '';
+  }
+}
+
+export function getArkModel(storage) {
+  try {
+    return storage?.getItem?.(TEACHER_ARK_MODEL_LS)?.trim() || TEACHER_ARK_DEFAULT_MODEL;
+  } catch {
+    return TEACHER_ARK_DEFAULT_MODEL;
+  }
+}
+
+export function saveArkKey(storage, key) {
+  try {
+    if (!key?.trim()) storage?.removeItem?.(TEACHER_ARK_KEY_LS);
+    else storage?.setItem?.(TEACHER_ARK_KEY_LS, key.trim());
+  } catch { /* 浏览器不让存就当没填，不报错 */ }
+}
+
+export function saveArkModel(storage, model) {
+  try {
+    if (!model?.trim()) storage?.removeItem?.(TEACHER_ARK_MODEL_LS);
+    else storage?.setItem?.(TEACHER_ARK_MODEL_LS, model.trim());
+  } catch { /* 同上 */ }
 }
 
 export function saveTeacherKey(storage, key) {
@@ -128,6 +238,7 @@ function writeTeacherCache(storage, questionId, text) {
 
 /**
  * 问老师一次。返回 { text, cached }；失败时抛错，调用方必须 catch 后回落到静态解析。
+ * 提供商按本机设置走：gemini 调 Google，ark 调火山方舟（豆包）。
  * @param {object} p.question 题目；p.topicName 考点名；p.myAnswer 学生答案
  * @param {number} p.hintsShown 已看提示级数；p.storage localStorage；p.fetchImpl fetch（测试可注入）
  * @param {number} [p.timeoutMs=20000] 超时 20 秒即放弃
@@ -143,13 +254,24 @@ export async function askTeacher({
     if (cached) return { text: cached, cached: true };
   }
 
-  const text = await callTeacherApi({
-    key: requireTeacherKey(storage),
-    model: getTeacherModel(storage),
-    systemText: TEACHER_SYSTEM_PROMPT,
-    contents: [{ role: 'user', parts: [{ text: buildTeacherUserText({ question, topicName, myAnswer, hintsShown }) }] }],
-    fetchImpl, timeoutMs,
-  });
+  const provider = getTeacherProvider(storage);
+  let text;
+  if (provider === 'ark') {
+    text = await callArkApi({
+      key: requireArkKey(storage),
+      models: buildArkModelChain(getArkModel(storage)),
+      messages: buildArkMessages({ question, topicName, myAnswer, hintsShown }),
+      fetchImpl, timeoutMs,
+    });
+  } else {
+    text = await callGeminiApi({
+      key: requireTeacherKey(storage),
+      model: getTeacherModel(storage),
+      systemText: TEACHER_SYSTEM_PROMPT,
+      contents: [{ role: 'user', parts: [{ text: buildTeacherUserText({ question, topicName, myAnswer, hintsShown }) }] }],
+      fetchImpl, timeoutMs,
+    });
+  }
   writeTeacherCache(storage, question.id, text);
   return { text, cached: false };
 }
@@ -161,12 +283,19 @@ function requireTeacherKey(storage) {
   return key;
 }
 
+/** 取火山 Key，没有就抛 NO_KEY（调用方据此提示去家长入口设置） */
+function requireArkKey(storage) {
+  const key = storage?.getItem?.(TEACHER_ARK_KEY_LS)?.trim();
+  if (!key) throw new Error('NO_KEY');
+  return key;
+}
+
 /**
  * 调一次 Gemini generateContent（首问和追问共用）。
  * 先调指定模型；404（模型下线/改名）时改调回落模型再试一次，其他错误不重试。
  * 超时、429、空回复都抛错，调用方 catch 后回落到静态解析，页面绝不卡死。
  */
-async function callTeacherApi({ key, model, systemText, contents, fetchImpl = fetch, timeoutMs = 20000 }) {
+async function callGeminiApi({ key, model, systemText, contents, fetchImpl = fetch, timeoutMs = 20000 }) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const callOnce = async (m) => fetchImpl(
@@ -198,6 +327,50 @@ async function callTeacherApi({ key, model, systemText, contents, fetchImpl = fe
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 调火山方舟 chat completions（OpenAI 兼容接口，首问和追问共用）。
+ * 鉴权是 Authorization: Bearer <Ark API Key>；模型按轮换链顺序试：
+ * 某个模型报 400（没开通/额度用完/名字不对）、402（余额不足）、404（模型不存在）、
+ * 429（限流）、5xx（服务端问题）时，自动换下一个模型再试；401（Key 错了）直接抛，
+ * 换模型也没用。网络不通/超时也直接抛——换模型到不了同一个地址，不让孩子干等。
+ * 链试完都没成，抛最后一个错误，调用方 catch 后回落到静态解析，页面绝不卡死。
+ */
+async function callArkApi({ key, model, models, messages, fetchImpl = fetch, timeoutMs = 20000 }) {
+  // models 已是排好的轮换链（askTeacher 传进来），直接用；没传才按 model 现排一条。
+  const chain = Array.isArray(models) && models.length
+    ? models.slice(0, TEACHER_ARK_CHAIN_MAX)
+    : buildArkModelChain(model);
+  const RETRYABLE = [400, 402, 404, 429, 500, 502, 503];
+  let lastError = null;
+  for (const m of chain) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetchImpl(TEACHER_ARK_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: m, messages, max_tokens: 800, temperature: 0.3 }),
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      clearTimeout(timer);
+      throw e;
+    }
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const text = data?.choices?.[0]?.message?.content?.trim();
+      if (text) return text;
+      lastError = new Error('EMPTY');
+      continue;
+    }
+    lastError = res.status === 429 ? new Error('RATE_LIMIT') : new Error(`HTTP_${res.status}`);
+    if (!RETRYABLE.includes(res.status)) throw lastError;
+  }
+  throw lastError || new Error('EMPTY');
 }
 
 /* ================= V2.4 多轮讨论 =================
@@ -258,6 +431,18 @@ export function clearTeacherThread(storage, questionId) {
   } catch { /* 不报错 */ }
 }
 
+/** 老师对话消息（与提供商无关）：[{ role: 'user' | 'assistant', content }]。
+ * 第 0 条永远是原题上下文（user）；之后是 thread（teacher→assistant）。
+ * Gemini 侧再转成 user/model 交替的 contents，火山侧直接当 OpenAI messages 用。 */
+export function buildTeacherMessages({ question, topicName, myAnswer, hintsShown = 0, thread = [] }) {
+  const msgs = [{ role: 'user', content: buildTeacherUserText({ question, topicName, myAnswer, hintsShown }) }];
+  for (const m of Array.isArray(thread) ? thread : []) {
+    if (!m || typeof m.text !== 'string') continue;
+    msgs.push({ role: m.role === 'teacher' ? 'assistant' : 'user', content: m.text });
+  }
+  return msgs;
+}
+
 /**
  * 拼追问的 contents（纯函数，便于测试）。
  * 第 0 条永远是原题上下文（user）；之后是 thread：一轮 teacher 首答 → model，
@@ -265,15 +450,22 @@ export function clearTeacherThread(storage, questionId) {
  * 合并进上一条，绝不发两条同 role 相邻的消息。
  */
 export function buildTeacherFollowUpContents({ question, topicName, myAnswer, hintsShown = 0, thread = [] }) {
-  const contents = [{ role: 'user', parts: [{ text: buildTeacherUserText({ question, topicName, myAnswer, hintsShown }) }] }];
-  for (const m of Array.isArray(thread) ? thread : []) {
-    if (!m || typeof m.text !== 'string') continue;
-    const role = m.role === 'teacher' ? 'model' : 'user';
+  const contents = [];
+  for (const m of buildTeacherMessages({ question, topicName, myAnswer, hintsShown, thread })) {
+    const role = m.role === 'assistant' ? 'model' : 'user';
     const last = contents[contents.length - 1];
-    if (last.role === role) last.parts[0].text += `\n${m.text}`;
-    else contents.push({ role, parts: [{ text: m.text }] });
+    if (last && last.role === role) last.parts[0].text += `\n${m.content}`;
+    else contents.push({ role, parts: [{ text: m.content }] });
   }
   return contents;
+}
+
+/** 火山用的 OpenAI 消息数组（纯函数）：system 在最前，之后 user/assistant 交替。 */
+export function buildArkMessages({ systemText = TEACHER_SYSTEM_PROMPT, question, topicName, myAnswer, hintsShown = 0, thread = [] }) {
+  return [
+    { role: 'system', content: systemText },
+    ...buildTeacherMessages({ question, topicName, myAnswer, hintsShown, thread }),
+  ];
 }
 
 /**
@@ -307,12 +499,23 @@ export async function askTeacherFollowUp({
     throw new Error('讨论记录不完整，先让学生回一句话');
   }
   const userTurns = msgs.filter((m) => m.role === 'user').length;
-  const text = await callTeacherApi({
-    key: requireTeacherKey(storage),
-    model: getTeacherModel(storage),
-    systemText: buildTeacherFollowUpSystemPrompt(userTurns),
-    contents: buildTeacherFollowUpContents({ question, topicName, myAnswer, hintsShown, thread: msgs }),
-    fetchImpl, timeoutMs,
-  });
+  const provider = getTeacherProvider(storage);
+  let text;
+  if (provider === 'ark') {
+    text = await callArkApi({
+      key: requireArkKey(storage),
+      models: buildArkModelChain(getArkModel(storage)),
+      messages: buildArkMessages({ systemText: buildTeacherFollowUpSystemPrompt(userTurns), question, topicName, myAnswer, hintsShown, thread: msgs }),
+      fetchImpl, timeoutMs,
+    });
+  } else {
+    text = await callGeminiApi({
+      key: requireTeacherKey(storage),
+      model: getTeacherModel(storage),
+      systemText: buildTeacherFollowUpSystemPrompt(userTurns),
+      contents: buildTeacherFollowUpContents({ question, topicName, myAnswer, hintsShown, thread: msgs }),
+      fetchImpl, timeoutMs,
+    });
+  }
   return { text, cached: false };
 }

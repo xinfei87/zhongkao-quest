@@ -4,6 +4,7 @@
  */
 import { addDays, dayKey, shuffle } from '../util.js';
 import { pickVariantQuestion } from './backtrack.js';
+import { isPickable, EMPTY_GROUPS } from './groups.js';
 
 export function groupByTopic(questions = []) {
   const map = new Map();
@@ -69,22 +70,29 @@ function dueWrong(state, subject, today) {
     .sort((a, b) => b.count - a.count);
 }
 
-/** 组一关：1 道送分题开场 + 错题回炉 + 同章基础/常规题 */
-export function buildSession({ subject, topics, questions, state, chapter = null, size = 4 }) {
+/** 组一关：1 道送分题开场 + 错题回炉 + 同章基础/常规题
+ * 轮着显示：groups 是题组索引（hidden 题不出；长得像的题对不同时出现）。
+ * blocked = 最近做过的题（state.recent 最近 80 道，约 4 天的量）+ 本关已选，
+ * 所以搭子同一天一定错开；变式题替原题再测，原题不在 blocked 里。 */
+export function buildSession({ subject, topics, questions, state, chapter = null, size = 4, groups = EMPTY_GROUPS }) {
   const today = dayKey();
   const questionsByTopic = groupByTopic(questions);
   const byId = new Map(questions.map((q) => [q.id, q]));
   const recent = new Set(state.recent || []);
   const chosen = [];
+  const pickedIds = new Set();
   const take = (q) => {
-    if (!q || chosen.some((c) => c.id === q.id)) return false;
+    if (!q || pickedIds.has(q.id)) return false;
+    if (!isPickable(q.id, groups, new Set([...recent, ...pickedIds]))) return false;
+    pickedIds.add(q.id);
     chosen.push(q);
     return true;
   };
 
   const focus = pickFocusTopic({ topics, questionsByTopic, state, chapter });
   const focusPool = focus ? questionsByTopic.get(focus.id) || [] : [];
-  const opener = focusPool.find(isBasic) || focusPool[0];
+  const opener = focusPool.find((q) => isBasic(q) && isPickable(q.id, groups, recent))
+    || focusPool.find((q) => isPickable(q.id, groups, recent));
   take(opener);
 
   // 错题回炉最多 1 道，且不能是开场题
@@ -92,14 +100,18 @@ export function buildSession({ subject, topics, questions, state, chapter = null
   // 指向原错题，答对了算到原错题头上；没有变式题时才回落到原题。
   const wrongOrig = dueWrong(state, subject, today)
     .map((w) => byId.get(w.questionId))
-    .find((q) => q && !chosen.some((c) => c.id === q.id));
+    .find((q) => q && !pickedIds.has(q.id));
   if (wrongOrig) {
     const variant = pickVariantQuestion({
       topicId: wrongOrig.topicId,
       questionsByTopic,
       excludeIds: [wrongOrig.id, ...chosen.map((c) => c.id)],
+      groups,
+      // 变式替原题再测：blocked 里是最近做过的 + 本关已选，不含原题本身
+      blockedIds: [...recent, ...chosen.map((c) => c.id)],
     });
-    take(variant ? { ...variant, variantOf: wrongOrig.id } : wrongOrig);
+    const reviewQ = variant ? { ...variant, variantOf: wrongOrig.id } : wrongOrig;
+    if (!take(reviewQ)) take(wrongOrig);
   }
 
   // 同章优先，其次同科，避开最近做过的题
