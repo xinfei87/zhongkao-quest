@@ -5,7 +5,7 @@ import { pickConfirmQuestion, pickVariantQuestion, diagnose } from '../engine/ba
 import { EMPTY_GROUPS } from '../engine/groups.js';
 import { buildHintLevels, HINT_LEVELS } from '../engine/hints.js';
 import { buildSpeakPlan } from '../engine/readaloud.js';
-import { askTeacher, askTeacherFollowUp, hasAnyTeacherKey, readTeacherCache, readTeacherThread, writeTeacherThread, clearTeacherThread, clearTeacherCache, TEACHER_KEY_URL, TEACHER_ARK_KEY_URL } from '../engine/teacher.js';
+import { askTeacher, askTeacherFollowUp, hasAnyTeacherKey, readTeacherCache, readTeacherThread, writeTeacherThread, clearTeacherThread, clearTeacherCache, TEACHER_KEY_URL, TEACHER_ARK_KEY_URL, classifyTeacherTestError, teacherTestMessage, TEACHER_ASK_TIMEOUT_MS, getTeacherProvider } from '../engine/teacher.js';
 import { labForTopic } from '../labs.js';
 import { saveState } from '../store/local.js';
 
@@ -528,7 +528,7 @@ export function renderQuiz(app, root) {
         sendBtn.disabled = true;
         const thinking = document.createElement('p');
         thinking.className = 'hint';
-        thinking.textContent = '老师正在想…（最多等 20 秒）';
+        thinking.textContent = '老师正在想…（最多等 1 分钟）';
         threadEl.appendChild(thinking);
         const nextThread = [...thread, { role: 'user', text }];
         try {
@@ -536,6 +536,7 @@ export function renderQuiz(app, root) {
             question: q, topicName: topic.name, myAnswer,
             hintsShown: hintShown.get(q.id) || 0,
             thread: nextThread, storage: localStorage,
+            timeoutMs: TEACHER_ASK_TIMEOUT_MS,
           });
           countTeacherAsk();
           thread = [...nextThread, { role: 'teacher', text: reply }];
@@ -545,7 +546,8 @@ export function renderQuiz(app, root) {
           input.value = '';
         } catch (e) {
           thinking.remove();
-          threadEl.insertAdjacentHTML('beforeend', `<p class="hint">老师现在没空（${e?.message === 'RATE_LIMIT' ? '调用太频繁，等一会儿再试' : '网络或额度问题'}），这句话没发出去，改改再点一次“告诉老师”。</p>`);
+          const reason = teacherTestMessage({ ok: false, provider: getTeacherProvider(localStorage), code: classifyTeacherTestError(e) });
+          threadEl.insertAdjacentHTML('beforeend', `<p class="hint">老师现在没空：${esc(reason)}这句话没发出去，改改再点一次“告诉老师”。</p>`);
           // 失败不存 thread，输入框留着原话，学生改改再发
         } finally {
           sending = false;
@@ -570,10 +572,11 @@ export function renderQuiz(app, root) {
       btn.disabled = true;
       btn.textContent = '老师正在想…';
       box.style.display = 'block';
-      box.innerHTML = '<p class="hint">老师正在想…（最多等 20 秒）</p>';
+      box.innerHTML = '<p class="hint">老师正在想…（最多等 1 分钟）</p>';
       try {
         const { text, cached: wasCached } = await askTeacher({
           question: q, topicName: topic.name, myAnswer, hintsShown: shown, storage: localStorage,
+          timeoutMs: TEACHER_ASK_TIMEOUT_MS,
         });
         countTeacherAsk();
         thread = [{ role: 'teacher', text }];
@@ -583,7 +586,8 @@ export function renderQuiz(app, root) {
         btn.disabled = false;
         btn.textContent = '换个问法再问一次';
       } catch (e) {
-        box.innerHTML = `<p>老师现在没空（${e?.message === 'RATE_LIMIT' ? '调用太频繁，等一会儿再试' : '网络或额度问题'}），先看上面的静态解析，晚点再点一次。</p>`;
+        const reason = teacherTestMessage({ ok: false, provider: getTeacherProvider(localStorage), code: classifyTeacherTestError(e) });
+        box.innerHTML = `<p>老师现在没空：${esc(reason)}</p><p class="hint">先看上面的静态解析，晚点再点一次。</p>`;
         btn.disabled = false;
         btn.textContent = '问老师，还是不懂';
       }
