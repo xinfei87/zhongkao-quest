@@ -1,5 +1,6 @@
 import { dayKey, esc, versionLine } from '../util.js';
 import { pickSubject, weekStats } from '../engine/scheduler.js';
+import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
 import { saveState } from '../store/local.js';
 
 export function renderHome(app, root) {
@@ -61,6 +62,21 @@ export function renderHome(app, root) {
       </div>
     </section>
 
+    <section class="card" style="margin-top:12px">
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title">📖 先学：英语单词</div>
+          <div class="row-sub">${(() => {
+            const ws = wordStats(s, WORD_STARTER_TOTAL, today);
+            return s.wordPlacement?.done
+              ? `已学 ${ws.learned}/${ws.total} · 已掌握 ${ws.mastered} 个 · 今天待复习 ${ws.dueToday} 个`
+              : '先花 5 分钟摸个底，看看 100 个基础词里哪些已经会了';
+          })()}</div>
+        </div>
+        <button class="btn btn-sm" id="go-words">开始学词</button>
+      </div>
+    </section>
+
     <h2 class="sec-title">这 7 天</h2>
     <div class="grid-3">
       <div class="stat"><b>${week.days}</b><span>练习天数</span></div>
@@ -89,6 +105,7 @@ export function renderHome(app, root) {
   root.querySelector('#chapters').onclick = () => app.go('chapters');
   root.querySelector('#wrong').onclick = () => app.startWrongReview();
   root.querySelector('#go-labs').onclick = () => app.go('labs');
+  root.querySelector('#go-words').onclick = () => app.go('words');
 
   // V2：孩子档案引导（首次打开填一次）。没有密码，每天打开就是自己的进度。
   const obDone = root.querySelector('#ob-done');

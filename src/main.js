@@ -12,6 +12,7 @@ import { renderMe } from './views/me.js';
 import { renderRewards } from './views/rewards.js';
 import { renderParent } from './views/parent.js';
 import { renderTeacher } from './views/teacher.js';
+import { renderWords } from './views/words.js';
 import { isSiteAuthed, markSiteAuthed, isSiteAccount, decryptSharedKey, loadSharedPack } from './engine/siteauth.js';
 import { hasAnyTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
 
@@ -164,6 +165,8 @@ const app = {
       case 'parent': renderParent(this, view); break;
       // V2：老师只读查看（粘贴家长分享码，只能看不能改）
       case 'teacher': renderTeacher(this, view); break;
+      // 单词先学：英语从零开始（摸底 → 每天 5 个新词 → 三方向考 → 间隔重复）
+      case 'words': renderWords(this, view); break;
       default: renderHome(this, view);
     }
   },

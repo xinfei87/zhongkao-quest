@@ -2,7 +2,7 @@
 /* V2.7.1：后台刷新改走 cache:'reload'——GitHub Pages 的文件带 10 分钟 HTTP 缓存，
  * 不加 reload 时后台取回来的还是 HTTP 缓存里的旧版，越刷越旧（2026-11-27 晚 iPad
  * 上刷了很多次都还是旧登录页，就是这么卡住的）。 */
-const CACHE_VERSION = 'zkq-v12';
+const CACHE_VERSION = 'zkq-v13';
 const SHELL = [
   './',
   './index.html',
@@ -22,12 +22,16 @@ const SHELL = [
   './src/views/home.js',
   './src/views/chapters.js',
   './src/views/quiz.js',
+  './src/views/words.js',
   './src/views/labs.js',
   './src/views/me.js',
   './src/views/rewards.js',
   './src/views/parent.js',
+  './src/engine/words.js',
   './data/index.json',
   './data/question-groups.json',
+  './data/words/english-words.json',
+  './data/words/english-starter-100.json',
 ];
 
 self.addEventListener('install', (e) => {
