@@ -352,7 +352,8 @@ async function callArkApi({ key, model, models, messages, fetchImpl = fetch, tim
       res = await fetchImpl(TEACHER_ARK_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model: m, messages, max_tokens: 800, temperature: 0.3 }),
+        // 首答按“一次只讲一步”来写，600 字以内足够；上限收短一点，回得也快一点
+        body: JSON.stringify({ model: m, messages, max_tokens: 600, temperature: 0.3 }),
         signal: ctrl.signal,
       });
     } catch (e) {
@@ -393,9 +394,14 @@ export function classifyTeacherTestError(error) {
     if (n >= 500 && n < 600) return 'HTTP_5xx';
     return msg;
   }
-  if (error instanceof TypeError || error?.name === 'AbortError') return 'NETWORK';
+  if (error?.name === 'AbortError') return 'TIMEOUT';
+  if (error instanceof TypeError) return 'NETWORK';
   return 'UNKNOWN';
 }
+
+/** 真正讲题的时限：测试按钮只问两个字、20 秒够了；讲一道题要生成几百字，
+ * 非流式接口必须等全文生成完才回，20 秒经常不够。给 60 秒，首答再收短一点。 */
+export const TEACHER_ASK_TIMEOUT_MS = 60000;
 
 export async function testTeacherConnection({ storage, fetchImpl = fetch, timeoutMs = 20000 } = {}) {
   const provider = getTeacherProvider(storage);
@@ -450,6 +456,9 @@ export function teacherTestMessage(result) {
       ? '模型名字不对：链上的模型都报 404。下拉框里换一个模型，保存后再测。'
       : '模型名字不对：这个模型不存在，换一个再测。';
     case 'RATE_LIMIT': return '调用太频繁：等一两分钟再点测试。';
+    case 'TIMEOUT': return isArk
+      ? '老师想得太久了（超过 1 分钟还没回话）：可能这道题要讲的内容比较多，或者火山那边比较忙。先看上面的静态解析，晚点再点一次；也可以点“测试一下”确认 Key 和网络都没问题。'
+      : '老师想得太久了（超过 1 分钟还没回话）：先看上面的静态解析，晚点再点一次。';
     case 'EMPTY': return '老师回了空话：再点一次测试试试。';
     case 'NETWORK': return isArk
       ? '这台设备连不上火山接口：请检查 iPad 的 Wi-Fi，或换个网络再试；也可以在 Safari 里打开 ark.cn-beijing.volces.com，看能不能打开。'

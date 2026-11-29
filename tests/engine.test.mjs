@@ -859,6 +859,7 @@ test('火山老师：提供商默认 gemini；切到 ark 后首问走 Ark 接口
   assert.equal(seen.opts.headers.Authorization, 'Bearer 11111111-2222-3333-4444-555555555555');
   const body = JSON.parse(seen.opts.body);
   assert.equal(body.model, TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(body.max_tokens, 600);
   assert.equal(body.messages[0].role, 'system');
   assert.ok(body.messages[0].content.includes('一次只讲一步'));
   assert.equal(body.messages[1].role, 'user');
@@ -1056,7 +1057,9 @@ test('测试按钮：错误分类——5xx、超时、Gemini 也能测', async (
   assert.equal(classifyTeacherTestError(new Error('HTTP_503')), 'HTTP_5xx');
   const abort = new Error('aborted');
   abort.name = 'AbortError';
-  assert.equal(classifyTeacherTestError(abort), 'NETWORK');
+  assert.equal(classifyTeacherTestError(abort), 'TIMEOUT');
+  assert.ok(teacherTestMessage({ ok: false, provider: 'ark', code: 'TIMEOUT' }).includes('想得太久'));
+  assert.equal(classifyTeacherTestError(new TypeError('fetch failed')), 'NETWORK');
   assert.equal(classifyTeacherTestError(new Error('???')), 'UNKNOWN');
 
   const storage = memStore();
@@ -1071,6 +1074,32 @@ test('测试按钮：错误分类——5xx、超时、Gemini 也能测', async (
   assert.equal(r.provider, 'gemini');
   assert.equal(r.model, TEACHER_DEFAULT_MODEL);
   assert.ok(teacherTestMessage(r).includes('通了'));
+});
+
+test('问老师：超过时限就停，不会一直转圈；时限内能回就正常讲', async () => {
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  // 模拟 300 毫秒才回：20 毫秒时限内一定超时，500 毫秒时限内能回
+  const slowFetch = async (url, opts) => {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 300);
+      opts.signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        const e = new Error('aborted');
+        e.name = 'AbortError';
+        reject(e);
+      });
+    });
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '先看第一步。' } }] }) };
+  };
+  const q = { id: 'q-timeout1', prompt: '题', answer: 'A', explanation: '略' };
+  await assert.rejects(
+    askTeacher({ question: q, topicName: '考点', myAnswer: 'B', storage, fetchImpl: slowFetch, timeoutMs: 20 }),
+    (e) => e.name === 'AbortError',
+  );
+  const r = await askTeacher({ question: q, topicName: '考点', myAnswer: 'B', storage, fetchImpl: slowFetch, timeoutMs: 500 });
+  assert.equal(r.text, '先看第一步。');
 });
 
 // ---- 轮着显示（题组） ----
