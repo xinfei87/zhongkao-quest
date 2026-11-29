@@ -85,11 +85,37 @@ export function hasTeacherKey(storage) {
 }
 
 /** Key 看起来像 Gemini Key：去空格后以 AQ. 开头、长度大于 20。
- * 登录页“重新贴 Key”用这条口径；解密包里是同一条（见 siteauth.js）。
+ * 解密包里用这条口径（见 siteauth.js）。
  * 注意：这只是格式检查，不是联网验证——贴错 Key 进站后问老师会报 NO_KEY/HTTP_401。 */
 export function isValidTeacherKey(key) {
   const k = typeof key === 'string' ? key.trim() : '';
   return k.startsWith('AQ.') && k.length > 20;
+}
+
+/** 火山 Key：方舟 API Key 是 UUID 样子；只做长度检查，真正校验靠调接口 */
+export function isValidArkKey(key) {
+  const k = typeof key === 'string' ? key.trim() : '';
+  return k.length >= 20;
+}
+
+/**
+ * 口令门“重新贴 Key”认的 Key：Gemini（AQ. 开头）或火山方舟（ark- 开头的新格式、
+ * 或纯 UUID 的老格式）。只做格式检查，不联网验证——进站后问老师能不能用，
+ * 看家长入口里选的是哪个提供商、各贴各的 Key。
+ * 背景：2026-11-29 晚飞哥在手机上贴了火山 ark- Key，门只认 AQ. 格式，把他挡在外面。
+ */
+export function isValidGateKey(key) {
+  const k = typeof key === 'string' ? key.trim() : '';
+  if (isValidTeacherKey(k)) return true;
+  if (k.startsWith('ark-') && k.length > 20) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k)) return true;
+  return false;
+}
+
+/** 按 Key 的样子决定存哪个槽：AQ. 存 Gemini 槽，ark- 或 UUID 存火山槽。 */
+export function gateKeySlot(key) {
+  const k = typeof key === 'string' ? key.trim() : '';
+  return isValidTeacherKey(k) ? 'gemini' : 'ark';
 }
 
 /** 只给家长看 Key 的末 4 位（**** + 后 4 位），完整 Key 永远不显示 */
@@ -123,12 +149,6 @@ export function saveTeacherProvider(storage, provider) {
   try {
     storage?.setItem?.(TEACHER_PROVIDER_LS, provider === 'ark' ? 'ark' : 'gemini');
   } catch { /* 浏览器不让存就当没改，不报错 */ }
-}
-
-/** 火山 Key：方舟 API Key 是 UUID 样子；只做长度检查，真正校验靠调接口 */
-export function isValidArkKey(key) {
-  const k = typeof key === 'string' ? key.trim() : '';
-  return k.length >= 20;
 }
 
 /** 本机有没有存火山 Key（只做有无判断，绝不把 Key 值打出来） */

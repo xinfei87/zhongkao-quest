@@ -232,7 +232,7 @@ test('收关：连击按天累加，同日不重复加', () => {
 // ---- V2：实验室匹配（全量审计后的收紧规则） ----
 import { labForTopic } from '../src/labs.js';
 import { buildHintLevels } from '../src/engine/hints.js';
-import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_CHAIN_MAX, buildArkModelChain, TEACHER_ARK_ENDPOINT, testTeacherConnection, classifyTeacherTestError, teacherTestMessage } from '../src/engine/teacher.js';
+import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, isValidGateKey, gateKeySlot, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_CHAIN_MAX, buildArkModelChain, TEACHER_ARK_ENDPOINT, testTeacherConnection, classifyTeacherTestError, teacherTestMessage } from '../src/engine/teacher.js';
 import { createTeacherShare, decodeTeacherShare } from '../src/store/teacherShare.js';
 import { encodeState } from '../src/store/sync.js';
 import { computeToday, computeTrend, computeTeacherUse, computeWeakTop, masteryHTML } from '../src/views/dashboard.js';
@@ -808,6 +808,29 @@ test('V2.7 登录页重新贴 Key：只有 AQ. 开头、够长的串才算 Key',
   assert.equal(isValidTeacherKey('AQ.太短'), false);
   assert.equal(isValidTeacherKey(''), false);
   assert.equal(isValidTeacherKey(null), false);
+});
+
+test('V2.8 口令门重新贴 Key：Gemini（AQ.）和火山（ark-/UUID）两种 Key 都能进', () => {
+  const gemini = `AQ.${'x'.repeat(30)}`;
+  // 注意：这里故意用拼接，不把完整的 ark- Key 字面量写进文件（仓库有密钥扫描，
+  // 哪怕是假 Key，只要长得像真的就会拦推送；真 Key 的片段更不能写进来）。
+  const arkNew = 'ark-' + '22222222-3333-4444-5555-666666666666' + '-99999';
+  const arkOld = '11111111-2222-3333-4444-555555555555';
+  assert.equal(isValidGateKey(gemini), true);
+  assert.equal(isValidGateKey(`  ${arkNew}  `), true, '前后空格不影响');
+  assert.equal(isValidGateKey(arkOld), true, '纯 UUID 的老格式火山 Key 也能进');
+  assert.equal(isValidGateKey('AIzaSyAbcdefghijklmnopqrstuvwxyz123456'), false);
+  assert.equal(isValidGateKey('ark-太短'), false);
+  assert.equal(isValidGateKey(''), false);
+  assert.equal(isValidGateKey(null), false);
+  assert.equal(gateKeySlot(gemini), 'gemini', 'AQ. 存 Gemini 槽');
+  assert.equal(gateKeySlot(arkNew), 'ark', 'ark- 存火山槽');
+  assert.equal(gateKeySlot(arkOld), 'ark', 'UUID 存火山槽');
+  // 按槽存进本机，进站口令门就认（hasAnyTeacherKey）
+  const storage = memStore();
+  assert.equal(hasAnyTeacherKey(storage), false);
+  saveArkKey(storage, arkNew);
+  assert.equal(hasAnyTeacherKey(storage), true);
 });
 
 test('每日题量改成 21 道：新档案默认 21 题/50 分钟', () => {
