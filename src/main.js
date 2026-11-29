@@ -1,5 +1,5 @@
 import { loadIndex, loadSubject, loadQuestionGroups } from './data.js';
-import { loadState, saveState, replaceState } from './store/local.js';
+import { loadState, saveState } from './store/local.js';
 import { buildSession, pickSubject, groupByTopic, rotateSubject } from './engine/scheduler.js';
 import { pickVariantQuestion } from './engine/backtrack.js';
 import { buildGroupsIndex, isHidden } from './engine/groups.js';
@@ -16,8 +16,8 @@ import { renderWords } from './views/words.js';
 import { renderConcepts } from './views/concepts.js';
 import { renderScience } from './views/science.js';
 import { renderRecite } from './views/recite.js';
-import { isSiteAuthed, markSiteAuthed, isSiteAccount, decryptSharedKey, loadSharedPack } from './engine/siteauth.js';
-import { hasAnyTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
+import { hasAnyTeacherKey, saveTeacherKey, isValidGateKey, gateKeySlot, saveArkKey, saveTeacherProvider } from './engine/teacher.js';
+import { decodeTeacherShare } from './store/teacherShare.js';
 
 const app = {
   state: loadState(),
@@ -29,9 +29,9 @@ const app = {
 
   async init() {
     const view = document.getElementById('view');
-    // V2.5 全站口令门：没登录过、且本机没贴过 Key 时，先登录再进站。
-    // 已登录过（zkq_auth）或本机已贴 Key（iPad）直接进站，不拦孩子做题。
-    if (!isSiteAuthed(localStorage) && !hasAnyTeacherKey(localStorage)) {
+    // V2.8 口令门（2026-11-29 飞哥定：谁有 Key 谁进）：本机没贴过 Key、且不是拿着
+    // T7 分享码进来的老师，先贴 Key 再进站。已贴 Key（iPad、家长手机）直接进站，不拦孩子做题。
+    if (!hasAnyTeacherKey(localStorage) && !this.teacherSnapshot) {
       this.renderLoginGate(view);
       return;
     }
@@ -49,82 +49,68 @@ const app = {
     this.registerSW();
   },
 
-  /** V2.5 全站口令门：账号 test + 网站密码，解开仓库里的共享 Key 包才能进站。
-   * 解开的 Key 存进 zkq_teacher_key（和问老师共用这个键名）；包里带的孩子进度
-   * 快照直接写进本机存档，老师登录后看到的和孩子那台设备上的一样。
-   * 老师在自己设备上做的题只留在他自己设备上，不会传回孩子那台设备。
-   * 登录成功后重新 init 走正常流程。
-   * V2.7：门上加了“我是家长，重新贴 Key”——iPad 上 Key 丢了（清数据、换浏览器）
-   * 会被这扇门挡在家长入口外面，Key 贴不进去，死结。家长在这里直接贴 Key，
-   * 存进本机就进站，不用等共享包；孩子的记录还在不在，进来一眼就能看见。 */
+  /** V2.8 口令门（2026-11-29 飞哥定：谁有 Key 谁进）：
+   * 门只剩一条路：粘贴自己的 Key（Gemini AQ. 开头或火山 ark- 开头），存进本机就进站。
+   * 每个人用自己的 Key，记录也只存在自己设备上，不限人数。
+   * 账号 test + 网站密码、共享 Key 包那套已拆掉（V2.5 的 siteauth.js 不再被引用）。
+   * 老师不用贴 Key：门上点“我是老师”，粘贴家长给的 T7 分享码，直接进只读查看；
+   * 码解开就把快照放进 app.teacherSnapshot，再走一次 init（这时要先加载题库），进老师页。 */
   renderLoginGate(view) {
     view.innerHTML = `
       <section class="card" style="max-width:420px;margin:40px auto;text-align:center">
         <h1 style="font-size:20px;margin-bottom:6px">每日一关 · 初三基础闯关</h1>
-        <p class="hint">请输入账号和密码进入。账号和密码由家长发给老师。</p>
-        <input class="answer-input" id="site-account" placeholder="账号" autocomplete="username" style="margin-top:16px;text-align:center" />
-        <input class="answer-input" id="site-password" type="password" placeholder="密码" autocomplete="current-password" style="margin-top:10px;text-align:center" />
-        <button class="btn btn-primary" id="site-login" style="margin-top:12px">进入</button>
-        <p class="hint" id="site-login-msg" style="margin-top:10px;min-height:18px"></p>
-        <p class="hint" id="site-pack-hint" style="display:none">共享 Key 包还没生成：请先在 iPad 的家长入口 → 共享 Key 里生成，生成后把密文发给管理员放进仓库。</p>
-        <p class="hint" style="margin-top:14px"><a href="javascript:void(0)" id="site-rekey-link">我是家长，Key 丢了？重新贴 Key</a></p>
-        <div id="site-rekey" style="display:none;margin-top:10px">
-          <input class="answer-input" id="site-rekey-input" type="password" placeholder="粘贴 Gemini Key（以 AQ. 开头）" autocomplete="off" style="text-align:center" />
-          <button class="btn" id="site-rekey-save" style="margin-top:10px">保存 Key 并进入</button>
-          <p class="hint" id="site-rekey-msg" style="margin-top:8px;min-height:18px"></p>
-          <p class="hint">Key 只存在这台设备上，不会上传。贴好直接进站，孩子的记录还在不在，进来就能看见。</p>
+        <p class="hint">粘贴你自己的 Key 进入：Gemini Key（AQ. 开头）或火山 Key（ark- 开头）都行。Key 只存在这台设备上，不会上传；每个人用自己的 Key，记录也只存在自己设备上。</p>
+        <input class="answer-input" id="site-key-input" type="password" placeholder="粘贴 Key" autocomplete="off" style="margin-top:16px;text-align:center" />
+        <button class="btn btn-primary" id="site-key-save" style="margin-top:12px">保存 Key 并进入</button>
+        <p class="hint" id="site-key-msg" style="margin-top:10px;min-height:18px"></p>
+        <p class="hint" style="margin-top:14px"><a href="javascript:void(0)" id="site-teacher-link">我是老师？用分享码进，不用贴 Key</a></p>
+        <div id="site-teacher" style="display:none;margin-top:10px">
+          <textarea class="answer-input" id="site-teacher-code" rows="3" style="font-family:monospace;font-size:13px" placeholder="粘贴 T7- 开头的分享码"></textarea>
+          <button class="btn" id="site-teacher-view" style="margin-top:10px">查看学生进度</button>
+          <p class="hint" id="site-teacher-msg" style="margin-top:8px;min-height:18px"></p>
+          <p class="hint">只读查看，不能改；也看不到家长 PIN 和 Key。分享码 7 天内有效，过期请家长重新生成。</p>
         </div>
       </section>`;
-    const accountEl = view.querySelector('#site-account');
-    const pwEl = view.querySelector('#site-password');
-    const btn = view.querySelector('#site-login');
-    const msg = view.querySelector('#site-login-msg');
-    const packHint = view.querySelector('#site-pack-hint');
-    const login = async () => {
-      if (!isSiteAccount(accountEl.value)) {
-        msg.textContent = '账号不对';
-        return;
-      }
-      btn.disabled = true;
-      btn.textContent = '正在验证…';
-      msg.textContent = '';
-      packHint.style.display = 'none';
-      try {
-        const pack = await loadSharedPack();
-        const payload = await decryptSharedKey(pack, pwEl.value);
-        saveTeacherKey(localStorage, payload.key);
-        if (payload.state) this.state = replaceState(payload.state);
-        markSiteAuthed(localStorage, dayKey());
-        this.init();
-      } catch (e) {
-        const m = e?.message || '验证失败';
-        if (m === '共享 Key 包还没生成') packHint.style.display = 'block';
-        msg.textContent = m === '口令不对或包已损坏' ? '密码不对或共享包有问题' : m;
-        btn.disabled = false;
-        btn.textContent = '进入';
-      }
-    };
-    btn.onclick = login;
-    accountEl.onkeydown = (e) => { if (e.key === 'Enter') pwEl.focus(); };
-    pwEl.onkeydown = (e) => { if (e.key === 'Enter') login(); };
-    accountEl.focus();
-    // V2.7 家长自救：Key 丢了直接在这里重贴，存进本机就进站。
-    const rekeyLink = view.querySelector('#site-rekey-link');
-    const rekeyBox = view.querySelector('#site-rekey');
-    const rekeyInput = view.querySelector('#site-rekey-input');
-    const rekeySave = view.querySelector('#site-rekey-save');
-    const rekeyMsg = view.querySelector('#site-rekey-msg');
-    rekeyLink.onclick = () => { rekeyBox.style.display = 'block'; rekeyInput.focus(); };
+    const keyInput = view.querySelector('#site-key-input');
+    const keySave = view.querySelector('#site-key-save');
+    const keyMsg = view.querySelector('#site-key-msg');
     const saveKey = () => {
-      if (!isValidTeacherKey(rekeyInput.value)) {
-        rekeyMsg.textContent = '这串不像 Gemini Key（要以 AQ. 开头），请检查是不是复制全了';
+      const v = keyInput.value;
+      if (!isValidGateKey(v)) {
+        keyMsg.textContent = '这串不像 Key（Gemini 要以 AQ. 开头，火山要以 ark- 开头），请检查是不是复制全了';
         return;
       }
-      saveTeacherKey(localStorage, rekeyInput.value);
+      if (gateKeySlot(v) === 'gemini') {
+        saveTeacherKey(localStorage, v);
+        saveTeacherProvider(localStorage, 'gemini');
+      } else {
+        saveArkKey(localStorage, v);
+        saveTeacherProvider(localStorage, 'ark');
+      }
       this.init();
     };
-    rekeySave.onclick = saveKey;
-    rekeyInput.onkeydown = (e) => { if (e.key === 'Enter') saveKey(); };
+    keySave.onclick = saveKey;
+    keyInput.onkeydown = (e) => { if (e.key === 'Enter') saveKey(); };
+    keyInput.focus();
+    // 老师只贴 T7 分享码，不用贴 Key：解开就把快照放进 app.teacherSnapshot，再走一次 init。
+    const teacherLink = view.querySelector('#site-teacher-link');
+    const teacherBox = view.querySelector('#site-teacher');
+    const teacherCode = view.querySelector('#site-teacher-code');
+    const teacherView = view.querySelector('#site-teacher-view');
+    const teacherMsg = view.querySelector('#site-teacher-msg');
+    teacherLink.onclick = () => { teacherBox.style.display = 'block'; teacherCode.focus(); };
+    teacherView.onclick = async () => {
+      const code = teacherCode.value;
+      if (!code.trim()) { teacherMsg.textContent = '先粘贴分享码'; return; }
+      try {
+        const payload = await decodeTeacherShare(code);
+        this.teacherSnapshot = payload;
+        this.go('teacher');
+        this.init();
+      } catch (e) {
+        teacherMsg.textContent = e?.message || '分享码不对';
+      }
+    };
   },
 
   bindShell() {

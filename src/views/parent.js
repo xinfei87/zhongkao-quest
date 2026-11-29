@@ -2,9 +2,8 @@ import { esc, toast, dayKey, uid } from '../util.js';
 import { weekStats } from '../engine/scheduler.js';
 import { saveState, resetProgress, exportState, replaceState } from '../store/local.js';
 import { encodeState, decodeState } from '../store/sync.js';
-import { createTeacherShare, stripStateForShare, TEACHER_SHARE_DAYS } from '../store/teacherShare.js';
+import { createTeacherShare, TEACHER_SHARE_DAYS } from '../store/teacherShare.js';
 import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS, getTeacherProvider, saveTeacherProvider, hasArkKey, getArkKeySuffix, saveArkKey, saveArkModel, getArkModel, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_KEY_URL, testTeacherConnection, teacherTestMessage } from '../engine/teacher.js';
-import { encryptSharedKey } from '../engine/siteauth.js';
 import { loadSubject } from '../data.js';
 import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
 import { conceptStats, CONCEPT_TOTAL } from '../engine/concepts.js';
@@ -213,25 +212,6 @@ export function renderParent(app, root) {
       </div>
     </div>
 
-    <h2 class="sec-title">共享 Key</h2>
-    ${hasTeacherKey(localStorage) ? `
-    <div class="card">
-      <p class="hint">给老师开一个账号：设一个网站密码，站会把本机的 Key 和孩子现在的进度（做题记录、错题本、积分）一起加密成一串密文。老师打开网站、输账号 test 和这个密码就能进，看到的和孩子这台设备上的一模一样；你自己在手机/电脑上登录后，用家长 PIN 也能进家长入口；不知道密码的人拿到密文也没用。换密码、或想让老师看到孩子最新的进度，重新生成一次包发给管理员就行。</p>
-      <div class="btn-row" style="margin-top:10px">
-        <input class="answer-input" id="share-pw1" type="password" placeholder="网站密码（至少 6 位）" style="flex:1" autocomplete="new-password" />
-        <input class="answer-input" id="share-pw2" type="password" placeholder="再输一次" style="flex:1" autocomplete="new-password" />
-      </div>
-      <button class="btn btn-sm btn-primary" id="share-pack-gen" style="margin-top:10px">生成共享包</button>
-      <textarea class="answer-input" id="share-pack" rows="4" style="margin-top:10px;font-family:monospace;font-size:13px" readonly placeholder="生成的密文会出现在这里"></textarea>
-      <div class="btn-row" style="margin-top:10px">
-        <button class="btn btn-sm" id="share-copy">复制密文</button>
-      </div>
-      <p class="hint" style="margin-top:8px" id="share-status">把这串密文发给管理员，他放进仓库 data/shared-key.json 后老师就能登录用了。密码只用来生成这一次，不存在这台设备上。</p>
-    </div>` : `
-    <div class="card">
-      <p class="hint">本机还没填 Key，先在上面填好 Key 再生成共享包。</p>
-    </div>`}
-
     <h2 class="sec-title">分享给老师（只读）</h2>
     <div class="card">
       <p class="hint">点“生成老师分享码”，把码发给老师。老师在本站首页点“我是老师”粘贴码，就能看到和上面一样的看板（今日完成、掌握度、薄弱点、错题），但只能看：不能改设置、不能兑换积分、不能清空进度，也看不到 PIN 和 Key。分享码 ${TEACHER_SHARE_DAYS} 天内有效，过期请重新生成。</p>
@@ -432,42 +412,6 @@ export function renderParent(app, root) {
     }
     toast('Key 已清除');
   };
-
-  // V2.5：共享 Key——把本机 Key + 孩子进度快照加密成包。密码只存在这次操作的内存里，生成完清空两个密码框，不写 localStorage。
-  // 注意：下面“分享给老师”区也有一个 id="share-gen" 的按钮（V2 原有的），两个按钮 id 不能重名，这里用 share-pack-gen。
-  const shareGen = root.querySelector('#share-pack-gen');
-  if (shareGen) {
-    shareGen.onclick = async () => {
-      const pw1 = root.querySelector('#share-pw1').value;
-      const pw2 = root.querySelector('#share-pw2').value;
-      if (!pw1 || pw1.length < 6) return toast('网站密码至少 6 位');
-      if (pw1 !== pw2) return toast('两次密码不一致');
-      const key = localStorage.getItem(TEACHER_KEY_LS)?.trim();
-      if (!key) return toast('本机还没填 Key');
-      try {
-        const pack = await encryptSharedKey(key, pw1, stripStateForShare(s, { keepPin: true }));
-        root.querySelector('#share-pack').value = JSON.stringify(pack);
-        root.querySelector('#share-pw1').value = '';
-        root.querySelector('#share-pw2').value = '';
-        root.querySelector('#share-status').textContent = '共享包已生成，里面带了孩子现在的进度快照。复制下面这串密文发给管理员，他放进仓库 data/shared-key.json 后老师就能登录用了，登录后看到的和孩子这台设备上的一样。换密码、或孩子进度变多了，重新生成一次包。';
-        toast('共享包已生成');
-      } catch (e) {
-        toast(e.message || '生成失败');
-      }
-    };
-    root.querySelector('#share-copy').onclick = async () => {
-      const v = root.querySelector('#share-pack').value;
-      if (!v) return toast('先点“生成共享包”');
-      try {
-        await navigator.clipboard.writeText(v);
-        toast('已复制');
-      } catch {
-        root.querySelector('#share-pack').select();
-        document.execCommand('copy');
-        toast('已复制');
-      }
-    };
-  }
 
   // V2：分享给老师（只读快照，7 天有效，快照里没有 PIN 和 Key）
   root.querySelector('#share-gen').onclick = async () => {
