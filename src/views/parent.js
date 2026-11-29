@@ -3,7 +3,7 @@ import { weekStats } from '../engine/scheduler.js';
 import { saveState, resetProgress, exportState, replaceState } from '../store/local.js';
 import { encodeState, decodeState } from '../store/sync.js';
 import { createTeacherShare, stripStateForShare, TEACHER_SHARE_DAYS } from '../store/teacherShare.js';
-import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS } from '../engine/teacher.js';
+import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS, getTeacherProvider, saveTeacherProvider, hasArkKey, getArkKeySuffix, saveArkKey, saveArkModel, getArkModel, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_KEY_URL } from '../engine/teacher.js';
 import { encryptSharedKey } from '../engine/siteauth.js';
 import { loadSubject } from '../data.js';
 import {
@@ -116,19 +116,42 @@ export function renderParent(app, root) {
 
     <h2 class="sec-title">AI 老师设置</h2>
     <div class="card">
-      <p class="hint">“问老师”用 Gemini 免费版 API（BYOK：家长自己填 Key）。Key 只存在这台设备的浏览器里，不会上传、不会同步、不会进仓库。没填 Key 时，“问老师”按钮会提示先来这里设置。</p>
+      <p class="hint">“问老师”用的 AI 老师，Key 只存在这台设备的浏览器里，不会上传、不会同步、不会进仓库。没填 Key 时，“问老师”按钮会提示先来这里设置。</p>
       <div class="btn-row" style="margin-top:10px">
-        <input class="answer-input" id="ai-key" type="password" placeholder="粘贴 Gemini API Key" style="flex:2" autocomplete="off" />
-        <button class="btn btn-sm btn-primary" id="ai-save">保存 Key</button>
+        <span class="hint" style="align-self:center">老师用哪个</span>
+        <select id="ai-provider" class="answer-input" style="flex:2">
+          <option value="gemini">Gemini（谷歌，iPad 直连不上）</option>
+          <option value="ark">火山方舟 · 豆包（国内直连，推荐）</option>
+        </select>
       </div>
-      <p class="hint" style="margin-top:8px" id="ai-status">${hasTeacherKey(localStorage) ? `已填写：${esc(getTeacherKeySuffix(localStorage))}` : '未填写'}</p>
-      <div class="btn-row" style="margin-top:10px">
-        <input class="answer-input" id="ai-model" placeholder="模型（默认 gemini-3.5-flash-lite）" style="flex:2" value="${esc(getTeacherModel(localStorage))}" />
-        <button class="btn btn-sm" id="ai-model-save">保存模型</button>
+      <div id="ai-gemini-box">
+        <p class="hint" style="margin-top:10px">Gemini 免费版 API（BYOK：家长自己填 Key）。</p>
+        <div class="btn-row" style="margin-top:10px">
+          <input class="answer-input" id="ai-key" type="password" placeholder="粘贴 Gemini API Key" style="flex:2" autocomplete="off" />
+          <button class="btn btn-sm btn-primary" id="ai-save">保存 Key</button>
+        </div>
+        <p class="hint" style="margin-top:8px" id="ai-status">${hasTeacherKey(localStorage) ? `已填写：${esc(getTeacherKeySuffix(localStorage))}` : '未填写'}</p>
+        <div class="btn-row" style="margin-top:10px">
+          <input class="answer-input" id="ai-model" placeholder="模型（默认 gemini-3.5-flash-lite）" style="flex:2" value="${esc(getTeacherModel(localStorage))}" />
+          <button class="btn btn-sm" id="ai-model-save">保存模型</button>
+        </div>
+        <p class="hint" style="margin-top:8px">取 Key 的官方页面：<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>（免费版就行，不用 Pro）。默认模型 ${esc(TEACHER_DEFAULT_MODEL)}，404 时自动改调 gemini-flash-lite-latest。</p>
       </div>
-      <p class="hint" style="margin-top:8px">取 Key 的官方页面：<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>（免费版就行，不用 Pro）。默认模型 ${esc(TEACHER_DEFAULT_MODEL)}，404 时自动改调 gemini-flash-lite-latest。</p>
+      <div id="ai-ark-box">
+        <p class="hint" style="margin-top:10px">火山方舟 · 豆包 API（BYOK：家长自己填 Key）。国内直连，iPad 不用翻墙。</p>
+        <div class="btn-row" style="margin-top:10px">
+          <input class="answer-input" id="ai-ark-key" type="password" placeholder="粘贴火山方舟 API Key" style="flex:2" autocomplete="off" />
+          <button class="btn btn-sm btn-primary" id="ai-ark-save">保存 Key</button>
+        </div>
+        <p class="hint" style="margin-top:8px" id="ai-ark-status">${hasArkKey(localStorage) ? `已填写：${esc(getArkKeySuffix(localStorage))}` : '未填写'}</p>
+        <div class="btn-row" style="margin-top:10px">
+          <input class="answer-input" id="ai-ark-model" placeholder="模型（默认 doubao-seed-1-6-251015）" style="flex:2" value="${esc(getArkModel(localStorage))}" />
+          <button class="btn btn-sm" id="ai-ark-model-save">保存模型</button>
+        </div>
+        <p class="hint" style="margin-top:8px">取 Key：<a href="${TEACHER_ARK_KEY_URL}" target="_blank" rel="noopener noreferrer">console.volcengine.com/ark</a> → API Key 管理 → 创建 API Key（只显示一次，丢了只能重建）。<b>模型要先在“开通管理”里开通 ${esc(TEACHER_ARK_DEFAULT_MODEL)}</b>，没开通会报 400。新账号每个模型通常有 50 万 token 免费额度（30 天），之后按量计费。</p>
+      </div>
       <div class="btn-row" style="margin-top:10px">
-        <button class="btn btn-sm btn-ghost" id="ai-clear">清除 Key</button>
+        <button class="btn btn-sm btn-ghost" id="ai-clear">清除当前老师的 Key</button>
       </div>
     </div>
 
@@ -279,6 +302,19 @@ export function renderParent(app, root) {
   };
 
   // V2：AI 老师设置（Key 只存本机 localStorage，不进 state、不进同步、不进仓库）
+  // 提供商切换：下拉框切到哪个老师，下面就显示哪个的 Key/模型；切完立即保存。
+  const syncProviderBoxes = () => {
+    const p = getTeacherProvider(localStorage);
+    root.querySelector('#ai-provider').value = p;
+    root.querySelector('#ai-gemini-box').style.display = p === 'ark' ? 'none' : '';
+    root.querySelector('#ai-ark-box').style.display = p === 'ark' ? '' : 'none';
+  };
+  root.querySelector('#ai-provider').onchange = (e) => {
+    saveTeacherProvider(localStorage, e.target.value);
+    syncProviderBoxes();
+    toast(e.target.value === 'ark' ? '已切换到火山方舟 · 豆包' : '已切换到 Gemini');
+  };
+  syncProviderBoxes();
   root.querySelector('#ai-save').onclick = () => {
     const key = root.querySelector('#ai-key').value.trim();
     if (!key) return toast('先粘贴 Key');
@@ -292,10 +328,30 @@ export function renderParent(app, root) {
     saveTeacherModel(localStorage, model);
     toast('模型已保存：' + model);
   };
+  root.querySelector('#ai-ark-save').onclick = () => {
+    const key = root.querySelector('#ai-ark-key').value.trim();
+    if (!key) return toast('先粘贴 Key');
+    saveArkKey(localStorage, key);
+    root.querySelector('#ai-ark-key').value = '';
+    root.querySelector('#ai-ark-status').textContent = `已填写：${getArkKeySuffix(localStorage)}`;
+    toast('Key 已保存到这台设备');
+  };
+  root.querySelector('#ai-ark-model-save').onclick = () => {
+    const model = root.querySelector('#ai-ark-model').value.trim() || TEACHER_ARK_DEFAULT_MODEL;
+    saveArkModel(localStorage, model);
+    toast('模型已保存：' + model);
+  };
   root.querySelector('#ai-clear').onclick = () => {
-    if (!confirm('确定清除这台设备上存的 Gemini Key 吗？清除后“问老师”就用不了了。')) return;
-    saveTeacherKey(localStorage, '');
-    root.querySelector('#ai-status').textContent = '未填写';
+    const p = getTeacherProvider(localStorage);
+    const name = p === 'ark' ? '火山方舟' : 'Gemini';
+    if (!confirm(`确定清除这台设备上存的${name} Key 吗？清除后“问老师”就用不了了。`)) return;
+    if (p === 'ark') {
+      saveArkKey(localStorage, '');
+      root.querySelector('#ai-ark-status').textContent = '未填写';
+    } else {
+      saveTeacherKey(localStorage, '');
+      root.querySelector('#ai-status').textContent = '未填写';
+    }
     toast('Key 已清除');
   };
 

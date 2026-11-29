@@ -4,7 +4,7 @@ import { groupByTopic, recordAnswer, recordFlashcard, markShaky, completeSession
 import { pickConfirmQuestion, pickVariantQuestion, diagnose } from '../engine/backtrack.js';
 import { buildHintLevels, HINT_LEVELS } from '../engine/hints.js';
 import { buildSpeakPlan } from '../engine/readaloud.js';
-import { askTeacher, askTeacherFollowUp, hasTeacherKey, readTeacherCache, readTeacherThread, writeTeacherThread, clearTeacherThread, clearTeacherCache, TEACHER_KEY_URL } from '../engine/teacher.js';
+import { askTeacher, askTeacherFollowUp, hasAnyTeacherKey, readTeacherCache, readTeacherThread, writeTeacherThread, clearTeacherThread, clearTeacherCache, TEACHER_KEY_URL, TEACHER_ARK_KEY_URL } from '../engine/teacher.js';
 import { labForTopic } from '../labs.js';
 import { saveState } from '../store/local.js';
 
@@ -474,7 +474,7 @@ export function renderQuiz(app, root) {
     let thread = readTeacherThread(localStorage, q.id);
     let sending = false;
 
-    const noKeyHtml = `<p><b>问老师要先请家长设置一下：</b>家长在“我的 → 家长入口 → AI 老师设置”里粘贴 Gemini Key（只存在这台设备上，不会上传）。没有 Key 也能先看上面的静态解析。</p><p style="margin-top:6px">取 Key 的官方页面：<a href="${TEACHER_KEY_URL}" target="_blank" rel="noopener noreferrer">${TEACHER_KEY_URL}</a></p>`;
+    const noKeyHtml = `<p><b>问老师要先请家长设置一下：</b>家长在“我的 → 家长入口 → AI 老师设置”里选一个老师、粘贴 Key（只存在这台设备上，不会上传）。iPad 建议选“火山方舟 · 豆包”，国内直连，不用翻墙；Gemini 在 iPad 上直连不上。没有 Key 也能先看上面的静态解析。</p><p style="margin-top:6px">火山 Key：<a href="${TEACHER_ARK_KEY_URL}" target="_blank" rel="noopener noreferrer">${TEACHER_ARK_KEY_URL}</a>（控制台 → API Key 管理 → 创建；模型要在“开通管理”里开通 doubao-seed-1-6）</p><p style="margin-top:6px">Gemini Key：<a href="${TEACHER_KEY_URL}" target="_blank" rel="noopener noreferrer">${TEACHER_KEY_URL}</a></p>`;
 
     // V2：记一笔“问老师”使用次数，供家长看板统计（只记日期，不记内容；首问和追问都记）
     const countTeacherAsk = () => {
@@ -547,7 +547,7 @@ export function renderQuiz(app, root) {
     const askFirst = async () => {
       const shown = hintShown.get(q.id) || 0;
       const cached = readTeacherCache(localStorage, q.id);
-      if (!hasTeacherKey(localStorage) && !cached) {
+      if (!hasAnyTeacherKey(localStorage) && !cached) {
         box.style.display = 'block';
         box.innerHTML = noKeyHtml;
         return;

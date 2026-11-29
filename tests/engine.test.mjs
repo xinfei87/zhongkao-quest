@@ -227,7 +227,7 @@ test('收关：连击按天累加，同日不重复加', () => {
 import { labForTopic } from '../src/labs.js';
 import { buildHintLevels } from '../src/engine/hints.js';
 import { pickVariantQuestion } from '../src/engine/backtrack.js';
-import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey } from '../src/engine/teacher.js';
+import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
 import { createTeacherShare, decodeTeacherShare } from '../src/store/teacherShare.js';
 import { encodeState } from '../src/store/sync.js';
 import { computeToday, computeTrend, computeTeacherUse, computeWeakTop, masteryHTML } from '../src/views/dashboard.js';
@@ -825,4 +825,101 @@ test('首页版本行：UTC 时间转成北京时间显示，缺字段时不渲�
   assert.equal(versionLine({ version: 'zkq-v6', generatedAt: '2026-11-29T10:39:03.065Z' }), '版本 zkq-v6 · 内容更新于 2026-11-29 18:39');
   assert.equal(versionLine({ generatedAt: '2026-11-29T10:39:03.065Z' }), '内容更新于 2026-11-29 18:39');
   assert.equal(versionLine({}), '');
+});
+
+test('火山老师：提供商默认 gemini；切到 ark 后首问走 Ark 接口（Bearer 鉴权）', async () => {
+  const storage = memStore();
+  assert.equal(getTeacherProvider(storage), 'gemini');
+  saveTeacherProvider(storage, 'ark');
+  assert.equal(getTeacherProvider(storage), 'ark');
+  saveTeacherProvider(storage, 'bogus');
+  assert.equal(getTeacherProvider(storage), 'gemini');
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  assert.equal(getArkModel(storage), TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(hasAnyTeacherKey(storage), true);
+  assert.equal(isValidArkKey('11111111-2222-3333-4444-555555555555'), true);
+  assert.equal(isValidArkKey('太短'), false);
+
+  let seen = null;
+  const fakeFetch = async (url, opts) => {
+    seen = { url, opts };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: '先想第一步是什么。' } }] }),
+    };
+  };
+  const q = { id: 'q-ark1', prompt: 'I ___ a student.', answer: 'B', explanation: '略' };
+  const r = await askTeacher({ question: q, topicName: 'be 动词', myAnswer: 'D', storage, fetchImpl: fakeFetch });
+  assert.equal(r.text, '先想第一步是什么。');
+  assert.equal(r.cached, false);
+  assert.equal(seen.url, TEACHER_ARK_ENDPOINT);
+  assert.equal(seen.opts.headers.Authorization, 'Bearer 11111111-2222-3333-4444-555555555555');
+  const body = JSON.parse(seen.opts.body);
+  assert.equal(body.model, TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(body.messages[0].role, 'system');
+  assert.ok(body.messages[0].content.includes('一次只讲一步'));
+  assert.equal(body.messages[1].role, 'user');
+  assert.ok(body.messages[1].content.includes('I ___ a student.'));
+  // 第二次读缓存，不再发请求
+  const r2 = await askTeacher({ question: q, topicName: 'be 动词', myAnswer: 'D', storage, fetchImpl: fakeFetch });
+  assert.equal(r2.cached, true);
+});
+
+test('火山老师：没填 Ark Key 抛 NO_KEY；429 抛 RATE_LIMIT', async () => {
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-ark2', prompt: '题', answer: 'A' }, storage, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) }),
+    /NO_KEY/,
+  );
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-ark3', prompt: '题', answer: 'A' }, storage, fetchImpl: async () => ({ ok: false, status: 429 }) }),
+    /RATE_LIMIT/,
+  );
+  // 没开通模型报 400（ModelNotOpen）时抛 HTTP_400，不重试
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-ark4', prompt: '题', answer: 'A' }, storage, fetchImpl: async () => ({ ok: false, status: 400 }) }),
+    /HTTP_400/,
+  );
+});
+
+test('火山老师：追问把讨论记录转成 user/assistant 消息，system 在最前', () => {
+  const q = { id: 'q-ark5', prompt: '题', answer: 'A' };
+  const thread = [
+    { role: 'teacher', text: '你觉得第一步该先看什么？' },
+    { role: 'user', text: '先看主语。' },
+    { role: 'teacher', text: '对，主语是 I。' },
+    { role: 'user', text: '所以用 am？' },
+  ];
+  const msgs = buildArkMessages({ question: q, topicName: '考点', myAnswer: 'B', thread });
+  assert.equal(msgs[0].role, 'system');
+  assert.deepEqual(msgs.slice(1).map((m) => m.role), ['user', 'assistant', 'user', 'assistant', 'user']);
+  assert.ok(msgs[1].content.includes('题'));
+  assert.equal(msgs[2].content, '你觉得第一步该先看什么？');
+  assert.equal(msgs[5].content, '所以用 am？');
+  // 同一份 thread 转 Gemini contents 仍是 user/model 交替（回归）
+  const contents = buildTeacherFollowUpContents({ question: q, topicName: '考点', myAnswer: 'B', thread });
+  assert.deepEqual(contents.map((c) => c.role), ['user', 'model', 'user', 'model', 'user']);
+});
+
+test('火山老师：追问走 Ark 接口，system 用追问版提示词', async () => {
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  let seen = null;
+  const fakeFetch = async (url, opts) => {
+    seen = { url, opts };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '对，就是 am。' } }] }) };
+  };
+  const q = { id: 'q-ark6', prompt: '题', answer: 'A' };
+  const thread = [{ role: 'teacher', text: '先看主语。' }, { role: 'user', text: '主语是 I。' }];
+  const r = await askTeacherFollowUp({ question: q, topicName: '考点', myAnswer: 'B', thread, storage, fetchImpl: fakeFetch });
+  assert.equal(r.text, '对，就是 am。');
+  const body = JSON.parse(seen.opts.body);
+  assert.equal(body.messages[0].role, 'system');
+  assert.ok(body.messages[0].content.includes('继续讨论'));
+  assert.deepEqual(body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user']);
 });

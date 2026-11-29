@@ -12,7 +12,7 @@ import { renderRewards } from './views/rewards.js';
 import { renderParent } from './views/parent.js';
 import { renderTeacher } from './views/teacher.js';
 import { isSiteAuthed, markSiteAuthed, isSiteAccount, decryptSharedKey, loadSharedPack } from './engine/siteauth.js';
-import { hasTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
+import { hasAnyTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
 
 const app = {
   state: loadState(),
@@ -26,7 +26,7 @@ const app = {
     const view = document.getElementById('view');
     // V2.5 全站口令门：没登录过、且本机没贴过 Key 时，先登录再进站。
     // 已登录过（zkq_auth）或本机已贴 Key（iPad）直接进站，不拦孩子做题。
-    if (!isSiteAuthed(localStorage) && !hasTeacherKey(localStorage)) {
+    if (!isSiteAuthed(localStorage) && !hasAnyTeacherKey(localStorage)) {
       this.renderLoginGate(view);
       return;
     }
