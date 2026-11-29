@@ -4,6 +4,7 @@
  * 再当场考出来，考对才算会。每天 3 张新卡 + 到期复习；和单词、概念卡同一套盒子规则。
  */
 import { dayKey, addDays, shuffle } from '../util.js';
+import { conceptTeachSteps } from './concepts.js';
 
 export const SCIENCE_PER_DAY = 3;
 export const SCIENCE_REVIEW_CAP = 6;
@@ -76,4 +77,27 @@ export function buildFormulaOptions(card, cards) {
     .map((c) => c.formula);
   if (others.length < 3) return null;
   return shuffle([card.formula, ...others.slice(0, 3)]);
+}
+
+/**
+ * 老师带着学：科学卡也是一句一句教，每步只给一行、先听再看。
+ * 公式卡：formula（公式是这个，读的是字母意思）→ trick（口诀）→ example（看个例题）
+ * → 然后选公式、代入算数考出来。概念卡和概念卡走同一套步骤。
+ * 每步：{ id, lang, say（这步读出来的话）, title（这步叫什么）, text（这行显示什么）,
+ * sub（小字）, next（下一步按钮的字） }。
+ */
+export function scienceTeachSteps(card) {
+  if (card.kind !== 'formula') return conceptTeachSteps(card);
+  const symbols = card.symbols || '';
+  const steps = [
+    { id: 'formula', lang: 'zh', say: symbols || card.formula, title: '公式是这个', text: card.formula, sub: symbols ? `${symbols} · 单位：${card.unit}` : `单位：${card.unit}`, next: '懂了，下一步' },
+  ];
+  if (card.trick) {
+    steps.push({ id: 'trick', lang: 'zh', say: card.trick, title: '口诀', text: card.trick, sub: '', next: '记住了，下一步' });
+  }
+  if (card.example) {
+    const ex = `${card.example.given}，${card.example.ask}`;
+    steps.push({ id: 'example', lang: 'zh', say: ex, title: '看个例题', text: ex, sub: '', next: '看懂了，开始考' });
+  }
+  return steps;
 }

@@ -2,6 +2,7 @@
  * 学单词（英语从零开始）：摸底 → 每天 5 个新词 → 三方向考出来 → 盒子间隔重复。
  * 首页“先学”区的第一块：英语先从单词起；社会概念卡、科学公式卡、语文默写以后也进这个区。
  * 顺序是音、形、义、用：先会读、再会认、再会用；词是地基，语法和做题都在词之后。
+ * 学的时候老师带着一句一句来：先听，再一句一句看懂意思、记住、看例子；考错了退回重听一遍，再考一次（只退一次）。
  */
 import { dayKey, esc } from '../util.js';
 import { saveState } from '../store/local.js';
@@ -9,7 +10,7 @@ import { addDailyMinutes } from '../engine/scheduler.js';
 import { loadWords, loadStarterWords } from '../data.js';
 import {
   joinStarterWords, applyPlacement, todayWordPlan, recordWordCard,
-  buildWordQuiz, wordStats, countWordLearned,
+  buildWordQuiz, wordStats, countWordLearned, wordTeachSteps,
   WORD_STARTER_TOTAL,
 } from '../engine/words.js';
 
@@ -26,6 +27,26 @@ function speakEn(text) {
     if (v) u.voice = v;
     speech.speak(u);
   } catch { /* 没声音也不影响学词 */ }
+}
+
+function speakZh(text) {
+  if (!speech || !text) return;
+  try {
+    speech.cancel();
+    const u = new window.SpeechSynthesisUtterance(text);
+    u.lang = 'zh-CN';
+    u.rate = 0.9;
+    const v = speech.getVoices().find((x) => (x.lang || '').toLowerCase().startsWith('zh'));
+    if (v) u.voice = v;
+    speech.speak(u);
+  } catch { /* 没声音也不影响学词 */ }
+}
+
+/** 按步骤的语言读出来：英文读英文，中文读中文。 */
+function speakStep(st) {
+  if (!st) return;
+  if (st.lang === 'en') speakEn(st.say);
+  else speakZh(st.say);
 }
 
 function stopSpeak() {
@@ -66,7 +87,10 @@ export async function renderWords(app, root) {
   let plan = null;
   let queue = [];
   let qi = 0;
-  let step = 'listen';
+  let step = 'teach';
+  let teachSteps = [];
+  let teachIdx = 0;
+  let retaught = false;
   let quizItems = [];
   let subQi = 0;
   let subCorrect = 0;
@@ -142,7 +166,7 @@ export async function renderWords(app, root) {
       ${backRow()}
       <section class="card">
         <h1 style="font-size:20px">学单词 · 英语从零开始</h1>
-        <p class="hint">顺序是听、认、懂、用：先会读、再会认、再会用。一个词四步：听 → 跟读 → 看 → 考。</p>
+        <p class="hint">一个词老师带着学：先听会读，再一句一句看懂意思、记住、看例子，最后三方向考出来；考错了退回重听一遍，再考一次。</p>
         <div class="grid-3">
           <div class="stat"><b>${st.learned}</b><span>已学 / ${st.total}</span></div>
           <div class="stat"><b>${st.mastered}</b><span>已掌握</span></div>
@@ -168,8 +192,10 @@ export async function renderWords(app, root) {
           ...plan.newWords.map((e) => ({ entry: e, mode: 'learn' })),
         ];
         qi = 0;
-        step = queue[0].mode === 'review' ? 'quiz' : 'listen';
+        retaught = false;
+        step = queue[0].mode === 'review' ? 'quiz' : 'teach';
         if (step === 'quiz') startQuiz(queue[0].entry);
+        else startTeach(queue[0].entry);
         sessionNew = 0;
         sessionReview = 0;
         sessionPoints = 0;
@@ -192,7 +218,12 @@ export async function renderWords(app, root) {
     };
   }
 
-  /* ---------- 学词流程 ---------- */
+  /* ---------- 学词流程：老师带着学，一句一句教 ---------- */
+  function startTeach(entry) {
+    teachSteps = wordTeachSteps(entry);
+    teachIdx = 0;
+  }
+
   function startQuiz(entry) {
     quizItems = QUIZ_MODES.map((m) => buildWordQuiz(entry, allEntries, m.mode));
     subQi = 0;
@@ -218,8 +249,10 @@ export async function renderWords(app, root) {
       return;
     }
     const next = queue[qi];
-    step = next.mode === 'review' ? 'quiz' : 'listen';
+    retaught = false;
+    step = next.mode === 'review' ? 'quiz' : 'teach';
     if (step === 'quiz') startQuiz(next.entry);
+    else startTeach(next.entry);
     render();
   }
 
@@ -233,45 +266,34 @@ export async function renderWords(app, root) {
     const isNew = mode === 'learn';
     const pos = `${qi + 1} / ${queue.length}`;
 
-    if (step === 'listen') {
+    if (step === 'teach') {
+      const steps = teachSteps;
+      const cur = steps[teachIdx];
+      const isLast = teachIdx >= steps.length - 1;
       root.innerHTML = `
         ${backRow()}
         <section class="card" style="text-align:center">
-          <p class="hint">新词 ${pos} · 先听，再跟读</p>
-          <div style="font-size:44px;font-weight:700;margin:16px 0 4px">${esc(entry.word)}</div>
-          <p class="hint">点一下听一听，再自己出声读一遍</p>
-          <div class="btn-row" style="margin-top:16px;justify-content:center">
-            <button class="btn" id="hear">🔊 再听一遍</button>
-            <button class="btn btn-primary" id="next">我读好了，下一步</button>
-          </div>
-        </section>`;
-      wireBack();
-      speakEn(entry.word);
-      root.querySelector('#hear').onclick = () => speakEn(entry.word);
-      root.querySelector('#next').onclick = () => { step = 'see'; render(); };
-      return;
-    }
-
-    if (step === 'see') {
-      root.innerHTML = `
-        ${backRow()}
-        <section class="card" style="text-align:center">
-          <p class="hint">${isNew ? `新词 ${pos} · 看一看，记一记` : `复习 ${pos} · 对一下答案`}</p>
-          <div style="font-size:40px;font-weight:700;margin:12px 0 4px">${esc(entry.word)}</div>
-          <p style="font-size:18px">${esc(entry.gloss)}${entry.pos ? ` <span class="hint">${esc(entry.pos)}</span>` : ''}</p>
-          ${entry.hook ? `<p class="hint" style="margin-top:10px">💡 记忆钩子：${esc(entry.hook)}</p>` : ''}
-          ${entry.example ? `<p style="margin-top:12px">${esc(entry.example)}</p><p class="hint">${esc(entry.example_cn)}</p>
-          <button class="btn btn-sm" id="hear-ex">🔊 读例句</button>` : ''}
+          <p class="hint">${isNew ? `新词 ${pos} · 老师带着学` : `复习 ${pos} · 对一下答案`}（第 ${teachIdx + 1} / ${steps.length} 步）</p>
+          ${steps.slice(0, teachIdx + 1).map((st, i) => `
+            <div style="margin-top:14px;${i === teachIdx ? 'border:1px solid #2563eb;background:#eff6ff;border-radius:8px;padding:10px' : ''}">
+              <p class="hint">${esc(st.title)}</p>
+              <p style="font-size:${st.id === 'listen' ? '40px' : '18px'};font-weight:${st.id === 'listen' ? 700 : 400};margin-top:4px">${esc(st.text)}</p>
+              ${st.sub ? `<p class="hint" style="margin-top:4px">${esc(st.sub)}</p>` : ''}
+            </div>`).join('')}
           <div class="btn-row" style="margin-top:20px;justify-content:center">
-            ${isNew
-              ? '<button class="btn btn-primary" id="next">开始考一考</button>'
-              : '<button class="btn btn-primary" id="next">下一个词</button>'}
+            <button class="btn" id="hear">🔊 再听一遍</button>
+            <button class="btn btn-primary" id="next">${isLast ? (isNew ? '开始考一考' : '下一个词') : esc(cur.next)}</button>
           </div>
         </section>`;
       wireBack();
-      const hearEx = root.querySelector('#hear-ex');
-      if (hearEx) hearEx.onclick = () => speakEn(entry.example);
+      speakStep(cur);
+      root.querySelector('#hear').onclick = () => speakStep(cur);
       root.querySelector('#next').onclick = () => {
+        if (!isLast) {
+          teachIdx += 1;
+          render();
+          return;
+        }
         if (isNew) {
           startQuiz(entry);
           step = 'quiz';
@@ -333,9 +355,25 @@ export async function renderWords(app, root) {
       pickedIdx = null;
       subQi += 1;
       if (subQi >= 3) {
-        finishWord(entry, isNew);
-        if (isNew) advance();
-        else { step = 'see'; render(); }
+        if (!isNew) {
+          // 复习：考完对一下答案（再走一遍教的步骤），再下一个
+          finishWord(entry, isNew);
+          step = 'teach';
+          startTeach(entry);
+          render();
+        } else if (subCorrect === 3) {
+          finishWord(entry, isNew);
+          advance();
+        } else if (!retaught) {
+          // 新词没考全对：不记分，先退回重听一遍，再考一次（只退一次）
+          retaught = true;
+          step = 'teach';
+          startTeach(entry);
+          render();
+        } else {
+          finishWord(entry, isNew);
+          advance();
+        }
       } else {
         render();
       }

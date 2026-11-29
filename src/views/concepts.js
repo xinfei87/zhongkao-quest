@@ -1,7 +1,8 @@
 /**
- * 学概念（社会先学）：一张卡 + 一道基础题考出来 → 盒子间隔重复。
+ * 学概念（社会先学）：老师带着一句一句学，再一道基础题考出来 → 盒子间隔重复。
  * 首页“先学”区的第二块：社会 13/100，先学概念再做题。
- * 一张卡四行：是什么、为什么重要、易错点、怎么记（口诀/时间锚点/对比）。
+ * 一张卡拆成四步：先听是什么，再听怎么记、为什么重要、小心别错；每步只给一行，
+ * 听完才出现下一行。考错了退回重听一遍，再换一道基础题考（只退一次）。
  * 新卡：先学卡、再考 1 道基础题；复习卡：先考、再对卡。
  */
 import { dayKey, esc } from '../util.js';
@@ -10,7 +11,7 @@ import { addDailyMinutes } from '../engine/scheduler.js';
 import { loadConceptCards, loadSubject } from '../data.js';
 import {
   todayConceptPlan, recordConceptCard, pickConceptCheckQuestion,
-  conceptStats, countConceptLearned, CONCEPT_TOTAL,
+  conceptStats, countConceptLearned, conceptTeachSteps, CONCEPT_TOTAL,
 } from '../engine/concepts.js';
 
 const speech = ('speechSynthesis' in window) ? window.speechSynthesis : null;
@@ -57,6 +58,9 @@ export async function renderConcepts(app, root) {
   let queue = [];
   let qi = 0;
   let step = 'learn';
+  let teachSteps = [];
+  let teachIdx = 0;
+  let retaught = false;
   let checkQ = null;
   let pickedIdx = null;
   let sessionNew = 0;
@@ -90,7 +94,7 @@ export async function renderConcepts(app, root) {
       ${backRow()}
       <section class="card">
         <h1 style="font-size:20px">学概念 · 社会先学</h1>
-        <p class="hint">社会 13 分，先学概念再做题。一张卡四行：是什么、为什么重要、易错点、怎么记；学完用这考点的一道基础题当场考出来，考对才算会。</p>
+        <p class="hint">社会 13 分，先学概念再做题。老师带着一句一句学：先听是什么，再听怎么记、为什么重要、小心别错，学完用这考点的一道基础题当场考出来，考对才算会；考错了退回重听一遍，再换一道考。</p>
         <div class="grid-3">
           <div class="stat"><b>${st.learned}</b><span>已学 / ${st.total}</span></div>
           <div class="stat"><b>${st.mastered}</b><span>已掌握</span></div>
@@ -116,8 +120,10 @@ export async function renderConcepts(app, root) {
           ...plan.newCards.map((c) => ({ card: c, mode: 'learn' })),
         ];
         qi = 0;
+        retaught = false;
         step = queue[0].mode === 'review' ? 'quiz' : 'learn';
         if (step === 'quiz') startQuiz(queue[0].card);
+        else startTeach(queue[0].card);
         sessionNew = 0;
         sessionReview = 0;
         sessionPoints = 0;
@@ -137,9 +143,14 @@ export async function renderConcepts(app, root) {
     };
   }
 
-  /* ---------- 学概念流程 ---------- */
-  function startQuiz(card) {
-    const attempt = (s.conceptCards?.[card.topicId]?.box) || 0;
+  /* ---------- 学概念流程：老师带着学，一句一句教 ---------- */
+  function startTeach(card) {
+    teachSteps = conceptTeachSteps(card);
+    teachIdx = 0;
+  }
+
+  function startQuiz(card, attemptOverride) {
+    const attempt = attemptOverride ?? ((s.conceptCards?.[card.topicId]?.box) || 0);
     checkQ = pickConceptCheckQuestion(card.topicId, questions, attempt);
     pickedIdx = null;
   }
@@ -161,18 +172,11 @@ export async function renderConcepts(app, root) {
       return;
     }
     const next = queue[qi];
+    retaught = false;
     step = next.mode === 'review' ? 'quiz' : 'learn';
     if (step === 'quiz') startQuiz(next.card);
+    else startTeach(next.card);
     render();
-  }
-
-  function cardHtml(card, topicName) {
-    return `
-      <h1 style="font-size:20px">${esc(topicName)}</h1>
-      <p style="margin-top:12px;font-size:18px">${esc(card.what)}</p>
-      <p style="margin-top:10px">${esc(card.why)}</p>
-      ${card.pitfall && card.pitfall !== '暂无' ? `<p class="hint" style="margin-top:10px">⚠️ 易错点：${esc(card.pitfall)}</p>` : ''}
-      ${card.trick ? `<p class="hint" style="margin-top:10px">💡 怎么记：${esc(card.trick)}</p>` : ''}`;
   }
 
   function renderLearn() {
@@ -187,36 +191,63 @@ export async function renderConcepts(app, root) {
     const topicName = topicById[card.topicId]?.name || card.topicId;
 
     if (step === 'learn') {
+      const steps = teachSteps;
+      const cur = steps[teachIdx];
+      const isLast = teachIdx >= steps.length - 1;
       root.innerHTML = `
         ${backRow()}
         <section class="card">
-          <p class="hint">${isNew ? `新卡 ${pos} · 先看懂，再考` : `复习 ${pos} · 对一下答案`}</p>
-          ${cardHtml(card, topicName)}
+          <p class="hint">${isNew ? `新卡 ${pos} · 老师带着学` : `复习 ${pos} · 对一下答案`}（第 ${teachIdx + 1} / ${steps.length} 步）</p>
+          <h1 style="font-size:20px;margin-top:8px">${esc(topicName)}</h1>
+          ${steps.slice(0, teachIdx + 1).map((st, i) => `
+            <div style="margin-top:12px;${i === teachIdx ? 'border:1px solid #2563eb;background:#eff6ff;border-radius:8px;padding:10px' : ''}">
+              <p class="hint">${esc(st.title)}</p>
+              <p style="font-size:18px;margin-top:4px">${esc(st.text)}</p>
+            </div>`).join('')}
           <div class="btn-row" style="margin-top:16px">
-            <button class="btn" id="hear">🔊 读出来</button>
+            <button class="btn" id="hear">🔊 再听一遍</button>
           </div>
           <div class="btn-row" style="margin-top:12px">
             ${isNew
-              ? `<button class="btn btn-primary" id="next">开始考一考</button>
+              ? `<button class="btn btn-primary" id="next">${isLast ? '开始考一考' : esc(cur.next)}</button>
                  <button class="btn btn-ghost" id="known">这个我会了，直接过</button>`
-              : '<button class="btn btn-primary" id="next">下一个</button>'}
+              : `<button class="btn btn-primary" id="next">${isLast ? '下一个' : esc(cur.next)}</button>`}
           </div>
         </section>`;
       wireBack();
-      root.querySelector('#hear').onclick = () => speakZh(`${card.what} ${card.trick || ''}`);
+      speakZh(cur.say);
+      root.querySelector('#hear').onclick = () => speakZh(cur.say);
       const nextBtn = root.querySelector('#next');
       if (isNew) {
-        // 新卡：如果这考点没有基础题可考，直接过卡（记为会）
+        // 新卡：如果这考点没有基础题可考，最后一步直接变成“下一个”（记为会）
         const hasQ = pickConceptCheckQuestion(card.topicId, questions, 0);
-        if (!hasQ) {
+        if (!hasQ && isLast) {
           nextBtn.textContent = '下一个';
           nextBtn.onclick = () => { finishConcept(card, true, true); advance(); };
         } else {
-          nextBtn.onclick = () => { startQuiz(card); step = 'quiz'; render(); };
+          nextBtn.onclick = () => {
+            if (!isLast) {
+              teachIdx += 1;
+              render();
+              return;
+            }
+            // 重听后回来再考：换一道基础题（盒子数 +1 轮着挑），不原地重做
+            const attempt = retaught ? ((s.conceptCards?.[card.topicId]?.box) || 0) + 1 : undefined;
+            startQuiz(card, attempt);
+            step = 'quiz';
+            render();
+          };
         }
         root.querySelector('#known').onclick = () => { finishConcept(card, true, true); advance(); };
       } else {
-        nextBtn.onclick = () => advance();
+        nextBtn.onclick = () => {
+          if (!isLast) {
+            teachIdx += 1;
+            render();
+            return;
+          }
+          advance();
+        };
       }
       return;
     }
@@ -265,9 +296,17 @@ export async function renderConcepts(app, root) {
     });
     root.querySelector('#next-q').onclick = () => {
       const known = pickedIdx === q.answer;
+      if (isNew && !known && !retaught) {
+        // 没考对：不记分，先退回重听一遍，再换一道基础题考（只退一次）
+        retaught = true;
+        step = 'learn';
+        startTeach(card);
+        render();
+        return;
+      }
       finishConcept(card, isNew, known);
       if (isNew) advance();
-      else { step = 'learn'; render(); }
+      else { step = 'learn'; startTeach(card); render(); }
     };
   }
 

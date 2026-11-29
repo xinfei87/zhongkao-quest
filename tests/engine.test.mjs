@@ -8,9 +8,9 @@ import { recordAnswer, buildSession, pickFocusTopic, groupByTopic, completeSessi
 import { dayKey, addDays, formatUpdateTime, versionLine } from '../src/util.js';
 import { buildSpeakPlan, detectLang, splitUtterances } from '../src/engine/readaloud.js';
 import { defaultState, migrateProfile } from '../src/store/local.js';
-import { joinStarterWords, applyPlacement, todayWordPlan, recordWordCard, buildWordQuiz, wordStats, ensureWordDaily, countWordLearned, WORDS_PER_DAY, WORD_STARTER_TOTAL } from '../src/engine/words.js';
-import { todayConceptPlan, recordConceptCard, pickConceptCheckQuestion, conceptStats, ensureConceptDaily, countConceptLearned, CONCEPTS_PER_DAY, CONCEPT_TOTAL } from '../src/engine/concepts.js';
-import { todaySciencePlan, recordScienceCard, buildFormulaOptions, scienceStats, ensureScienceDaily, countScienceLearned, SCIENCE_PER_DAY, SCIENCE_TOTAL } from '../src/engine/science.js';
+import { joinStarterWords, applyPlacement, todayWordPlan, recordWordCard, buildWordQuiz, wordStats, ensureWordDaily, countWordLearned, wordTeachSteps, WORDS_PER_DAY, WORD_STARTER_TOTAL } from '../src/engine/words.js';
+import { todayConceptPlan, recordConceptCard, pickConceptCheckQuestion, conceptStats, ensureConceptDaily, countConceptLearned, conceptTeachSteps, CONCEPTS_PER_DAY, CONCEPT_TOTAL } from '../src/engine/concepts.js';
+import { todaySciencePlan, recordScienceCard, buildFormulaOptions, scienceStats, ensureScienceDaily, countScienceLearned, scienceTeachSteps, SCIENCE_PER_DAY, SCIENCE_TOTAL } from '../src/engine/science.js';
 import { todayRecitePlan, recordReciteCard, reciteStats, ensureReciteDaily, countReciteLearned, RECITE_PER_DAY, RECITE_TOTAL, compareReciteLines, applyBlanks } from '../src/engine/recite.js';
 
 test('朗读按中文和英文切换语言', () => {
@@ -1575,6 +1575,88 @@ test('学科学：进度统计与当天计数', () => {
   assert.deepEqual(s.scienceDaily, { date: '2026-12-09', newLearned: 1, reviewed: 1 });
   ensureScienceDaily(s, '2026-12-10');
   assert.deepEqual(s.scienceDaily, { date: '2026-12-10', newLearned: 0, reviewed: 0 }, '换天清零');
+});
+
+/* ---------- 老师带着学：先学一句一句教，先听再看 ---------- */
+
+test('老师带着学：单词一个词拆成四步——先听、再一句一句看，最后考', () => {
+  const full = wordTeachSteps(wordFakeEntries[0]);
+  assert.deepEqual(full.map((s) => s.id), ['listen', 'gloss', 'hook', 'example']);
+  assert.deepEqual(full.map((s) => s.lang), ['en', 'zh', 'zh', 'en']);
+  assert.equal(full[0].say, 'cat', '第 1 步读的是词本身');
+  assert.equal(full[1].say, '猫', '第 2 步读的是中文意思');
+  assert.equal(full[2].say, 'c-a-t', '第 3 步读的是记忆钩子');
+  assert.equal(full[3].say, 'The cat is small.', '第 4 步读的是例句英文');
+  assert.ok(full.every((s) => s.title && s.text && s.next), '每步都要有名字、要显示的那行、下一步按钮的字');
+  // 没有钩子的词（858 词库续学）跳过钩子那步，不出空步
+  const noHook = wordTeachSteps({ ...wordFakeEntries[0], hook: '' });
+  assert.deepEqual(noHook.map((s) => s.id), ['listen', 'gloss', 'example']);
+  // 没有例句的词跳过例句那步
+  const noExample = wordTeachSteps({ ...wordFakeEntries[0], example: '', example_cn: '' });
+  assert.deepEqual(noExample.map((s) => s.id), ['listen', 'gloss', 'hook']);
+});
+
+test('老师带着学：概念卡拆成四步——是什么、怎么记、为什么、小心别错', () => {
+  const full = conceptTeachSteps(conceptFakeCards[0]);
+  assert.deepEqual(full.map((s) => s.id), ['what', 'trick', 'why', 'pitfall']);
+  assert.ok(full.every((s) => s.lang === 'zh'), '概念卡全是中文，全部中文读');
+  assert.equal(full[0].say, conceptFakeCards[0].what);
+  assert.equal(full[1].say, conceptFakeCards[0].trick);
+  assert.equal(full[2].say, conceptFakeCards[0].why);
+  assert.equal(full[3].say, conceptFakeCards[0].pitfall);
+  // 易错点写了“暂无”的跳过那步，不出空步
+  const noPitfall = conceptTeachSteps(conceptFakeCards[4]);
+  assert.deepEqual(noPitfall.map((s) => s.id), ['what', 'trick', 'why']);
+  // 没有口诀的跳过怎么记那步
+  const noTrick = conceptTeachSteps({ ...conceptFakeCards[0], trick: '' });
+  assert.deepEqual(noTrick.map((s) => s.id), ['what', 'why', 'pitfall']);
+});
+
+test('老师带着学：公式卡拆成三步——公式、口诀、例题；概念卡走概念步骤', () => {
+  const formula = { kind: 'formula', id: 'sci_001', title: '速度', formula: 'v = s / t', symbols: 'v 表示速度，s 表示路程，t 表示时间', unit: '米/秒', trick: '路程除以时间就是速度。', example: { given: '路程 100 米', ask: '时间 20 秒，求速度', answer: 5, unit: '米/秒' } };
+  const steps = scienceTeachSteps(formula);
+  assert.deepEqual(steps.map((s) => s.id), ['formula', 'trick', 'example']);
+  assert.equal(steps[0].text, 'v = s / t', '第 1 步显示的是公式');
+  assert.equal(steps[0].say, formula.symbols, '第 1 步读的是字母意思，不是公式字符');
+  assert.ok(steps[0].sub.includes('米/秒'), '公式那步小字里要有单位');
+  assert.equal(steps[2].say, '路程 100 米，时间 20 秒，求速度');
+  const concept = { kind: 'concept', id: 'sci_020', topicId: 'cns_001', what: '权利是依法可以做的事。', why: '享受权利也要尽义务。', pitfall: '暂无', trick: '权利是“可以做”。' };
+  assert.deepEqual(scienceTeachSteps(concept).map((s) => s.id), ['what', 'trick', 'why']);
+});
+
+test('老师带着学：真实数据——100 词、90 张概念卡、48 张科学卡每步都有话可读', () => {
+  const starter = loadJSON('words/english-starter-100.json');
+  const bank = loadJSON('words/english-words.json');
+  const joined = joinStarterWords(starter, bank);
+  assert.equal(joined.length, 100);
+  for (const e of joined) {
+    const steps = wordTeachSteps(e);
+    assert.ok(steps.length >= 3 && steps.length <= 4, `${e.word} 应有 3-4 步`);
+    assert.equal(steps[0].id, 'listen', '第 1 步一定是先听');
+    assert.equal(steps[0].lang, 'en', '第 1 步读英文');
+    assert.ok(steps.every((s) => s.say && s.text && s.next), `${e.word} 每步都要有读的话、显示的字、下一步按钮`);
+  }
+  const conceptCards = loadJSON('concept-cards/society-concept-cards.json');
+  assert.equal(conceptCards.length, 90);
+  for (const c of conceptCards) {
+    const steps = conceptTeachSteps(c);
+    assert.ok(steps.length >= 3 && steps.length <= 4, `${c.topicId} 应有 3-4 步`);
+    assert.equal(steps[0].id, 'what', '第 1 步一定是先听它是什么');
+    assert.ok(steps.every((s) => s.lang === 'zh' && s.say && s.text), `${c.topicId} 每步都要有读的话和显示的字`);
+  }
+  const scienceCards = loadJSON('cards/science-cards.json');
+  assert.equal(scienceCards.length, 48);
+  for (const c of scienceCards) {
+    const steps = scienceTeachSteps(c);
+    if (c.kind === 'formula') {
+      assert.deepEqual(steps.map((s) => s.id), ['formula', 'trick', 'example'], `${c.id} 公式卡应有三步`);
+      assert.equal(steps[0].text, c.formula);
+    } else {
+      assert.ok(steps.length >= 3 && steps.length <= 4, `${c.id} 概念卡应有 3-4 步`);
+      assert.equal(steps[0].id, 'what');
+    }
+    assert.ok(steps.every((s) => s.say && s.text), `${c.id} 每步都要有读的话和显示的字`);
+  }
 });
 
 const reciteFakeItems = [
