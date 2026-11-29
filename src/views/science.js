@@ -1,9 +1,11 @@
 /**
- * 学科学（科学先学）：公式卡先选公式、再代入算数；概念卡一张卡 + 一道基础题考出来。
+ * 学科学（科学先学）：老师带着一句一句学，再考出来。
  * 首页“先学”区的第三块：科学 46/160，公式和概念都是先学的那一步。
- * 公式卡四行：公式、每个字母是什么意思、单位、例题 + 一句口诀；
- * 概念卡四行：是什么、为什么重要、易错点、怎么记。
- * 新卡：先学卡、再考；复习卡：先考、再对卡。
+ * 公式卡拆成三步：先听公式和字母意思，再听口诀、看例题；概念卡拆成四步：
+ * 先听是什么，再听怎么记、为什么重要、小心别错。每步只给一行，听完才出现下一行。
+ * 考错了退回重听一遍，再考一次（只退一次）。
+ * 公式卡考两步：先选公式，再代入数字算一遍，两步都对才算会；
+ * 概念卡考 1 道基础题。新卡：先学卡、再考；复习卡：先考、再对卡。
  */
 import { dayKey, esc } from '../util.js';
 import { saveState } from '../store/local.js';
@@ -13,7 +15,7 @@ import { loadScienceCards, loadSubject } from '../data.js';
 import { pickConceptCheckQuestion } from '../engine/concepts.js';
 import {
   todaySciencePlan, recordScienceCard, buildFormulaOptions,
-  scienceStats, countScienceLearned, SCIENCE_TOTAL,
+  scienceStats, countScienceLearned, scienceTeachSteps, SCIENCE_TOTAL,
 } from '../engine/science.js';
 
 const speech = ('speechSynthesis' in window) ? window.speechSynthesis : null;
@@ -62,6 +64,9 @@ export async function renderScience(app, root) {
   let queue = [];
   let qi = 0;
   let step = 'learn';
+  let teachSteps = [];
+  let teachIdx = 0;
+  let retaught = false;
   let checkQ = null;
   let pickedIdx = null;
   let quizStep = 'pick';
@@ -101,7 +106,7 @@ export async function renderScience(app, root) {
       ${backRow()}
       <section class="card">
         <h1 style="font-size:20px">学科学 · 科学先学</h1>
-        <p class="hint">科学 46 分，公式和概念先学再做题。公式卡先选对公式、再代入数字算一遍；概念卡学完用这考点的一道基础题当场考出来，考对才算会。</p>
+        <p class="hint">科学 46 分，公式和概念先学再做题。老师带着一句一句学：公式先听字母意思和口诀、再看例题，概念先听是什么、怎么记、为什么、小心别错；学完当场考出来，考对才算会；考错了退回重听一遍，再考一次。</p>
         <div class="grid-3">
           <div class="stat"><b>${st.learned}</b><span>已学 / ${st.total}</span></div>
           <div class="stat"><b>${st.mastered}</b><span>已掌握</span></div>
@@ -127,8 +132,10 @@ export async function renderScience(app, root) {
           ...plan.newCards.map((c) => ({ card: c, mode: 'learn' })),
         ];
         qi = 0;
+        retaught = false;
         step = queue[0].mode === 'review' ? 'quiz' : 'learn';
         if (step === 'quiz') startQuiz(queue[0].card);
+        else startTeach(queue[0].card);
         sessionNew = 0;
         sessionReview = 0;
         sessionPoints = 0;
@@ -148,8 +155,13 @@ export async function renderScience(app, root) {
     };
   }
 
-  /* ---------- 学科学流程 ---------- */
-  function startQuiz(card) {
+  /* ---------- 学科学流程：老师带着学，一句一句教 ---------- */
+  function startTeach(card) {
+    teachSteps = scienceTeachSteps(card);
+    teachIdx = 0;
+  }
+
+  function startQuiz(card, attemptOverride) {
     pickedIdx = null;
     pickCorrect = null;
     numberChecked = false;
@@ -159,7 +171,7 @@ export async function renderScience(app, root) {
       pickedFormula = null;
       quizStep = formulaOptions ? 'pick' : 'number';
     } else {
-      const attempt = (s.scienceCards?.[card.id]?.box) || 0;
+      const attempt = attemptOverride ?? ((s.scienceCards?.[card.id]?.box) || 0);
       checkQ = pickConceptCheckQuestion(card.topicId, questions, attempt);
     }
   }
@@ -181,27 +193,11 @@ export async function renderScience(app, root) {
       return;
     }
     const next = queue[qi];
+    retaught = false;
     step = next.mode === 'review' ? 'quiz' : 'learn';
     if (step === 'quiz') startQuiz(next.card);
+    else startTeach(next.card);
     render();
-  }
-
-  function cardHtml(card, topicName) {
-    if (card.kind === 'formula') {
-      return `
-        <h1 style="font-size:20px">${esc(topicName)}</h1>
-        <p style="margin-top:12px;font-size:24px;font-weight:700">${esc(card.formula)}</p>
-        <p style="margin-top:10px">${esc(card.symbols)}</p>
-        <p class="hint" style="margin-top:6px">单位：${esc(card.unit)}</p>
-        <p style="margin-top:10px">例题：${esc(card.example.given)}，${esc(card.example.ask)}</p>
-        ${card.trick ? `<p class="hint" style="margin-top:10px">💡 口诀：${esc(card.trick)}</p>` : ''}`;
-    }
-    return `
-      <h1 style="font-size:20px">${esc(topicName)}</h1>
-      <p style="margin-top:12px;font-size:18px">${esc(card.what)}</p>
-      <p style="margin-top:10px">${esc(card.why)}</p>
-      ${card.pitfall && card.pitfall !== '暂无' ? `<p class="hint" style="margin-top:10px">⚠️ 易错点：${esc(card.pitfall)}</p>` : ''}
-      ${card.trick ? `<p class="hint" style="margin-top:10px">💡 怎么记：${esc(card.trick)}</p>` : ''}`;
   }
 
   function renderLearn() {
@@ -216,34 +212,67 @@ export async function renderScience(app, root) {
     const topicName = topicById[card.topicId]?.name || card.title;
 
     if (step === 'learn') {
+      const steps = teachSteps;
+      const cur = steps[teachIdx];
+      const isLast = teachIdx >= steps.length - 1;
       root.innerHTML = `
         ${backRow()}
         <section class="card">
-          <p class="hint">${isNew ? `新卡 ${pos} · 先看懂，再考` : `复习 ${pos} · 对一下答案`}</p>
-          ${cardHtml(card, topicName)}
+          <p class="hint">${isNew ? `新卡 ${pos} · 老师带着学` : `复习 ${pos} · 对一下答案`}（第 ${teachIdx + 1} / ${steps.length} 步）</p>
+          <h1 style="font-size:20px;margin-top:8px">${esc(topicName)}</h1>
+          ${steps.slice(0, teachIdx + 1).map((st, i) => `
+            <div style="margin-top:12px;${i === teachIdx ? 'border:1px solid #2563eb;background:#eff6ff;border-radius:8px;padding:10px' : ''}">
+              <p class="hint">${esc(st.title)}</p>
+              <p style="font-size:${st.id === 'formula' ? '24px' : '18px'};font-weight:${st.id === 'formula' ? 700 : 400};margin-top:4px">${esc(st.text)}</p>
+              ${st.sub ? `<p class="hint" style="margin-top:4px">${esc(st.sub)}</p>` : ''}
+            </div>`).join('')}
           <div class="btn-row" style="margin-top:16px">
-            <button class="btn" id="hear">🔊 读出来</button>
+            <button class="btn" id="hear">🔊 再听一遍</button>
           </div>
           <div class="btn-row" style="margin-top:12px">
             ${isNew
-              ? `<button class="btn btn-primary" id="next">开始考一考</button>
+              ? `<button class="btn btn-primary" id="next">${isLast ? '开始考一考' : esc(cur.next)}</button>
                  <button class="btn btn-ghost" id="known">这个我会了，直接过</button>`
-              : '<button class="btn btn-primary" id="next">下一个</button>'}
+              : `<button class="btn btn-primary" id="next">${isLast ? '下一个' : esc(cur.next)}</button>`}
           </div>
         </section>`;
       wireBack();
-      root.querySelector('#hear').onclick = () => speakZh(card.kind === 'formula' ? `${card.symbols}。${card.trick || ''}` : `${card.what} ${card.trick || ''}`);
+      speakZh(cur.say);
+      root.querySelector('#hear').onclick = () => speakZh(cur.say);
       const nextBtn = root.querySelector('#next');
       if (isNew) {
         if (card.kind === 'concept' && !pickConceptCheckQuestion(card.topicId, questions, 0)) {
-          nextBtn.textContent = '下一个';
-          nextBtn.onclick = () => { finishScience(card, true, true); advance(); };
+          // 概念卡没有基础题可考：最后一步直接变成“下一个”（记为会）
+          if (isLast) {
+            nextBtn.textContent = '下一个';
+            nextBtn.onclick = () => { finishScience(card, true, true); advance(); };
+          } else {
+            nextBtn.onclick = () => { teachIdx += 1; render(); };
+          }
         } else {
-          nextBtn.onclick = () => { startQuiz(card); step = 'quiz'; render(); };
+          nextBtn.onclick = () => {
+            if (!isLast) {
+              teachIdx += 1;
+              render();
+              return;
+            }
+            // 重听后回来再考：概念卡换一道基础题（盒子数 +1 轮着挑），公式卡重新打乱选项
+            const attempt = card.kind === 'concept' && retaught ? ((s.scienceCards?.[card.id]?.box) || 0) + 1 : undefined;
+            startQuiz(card, attempt);
+            step = 'quiz';
+            render();
+          };
         }
         root.querySelector('#known').onclick = () => { finishScience(card, true, true); advance(); };
       } else {
-        nextBtn.onclick = () => advance();
+        nextBtn.onclick = () => {
+          if (!isLast) {
+            teachIdx += 1;
+            render();
+            return;
+          }
+          advance();
+        };
       }
       return;
     }
@@ -324,9 +353,17 @@ export async function renderScience(app, root) {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doCheck(); });
     root.querySelector('#next-q').onclick = () => {
       const known = pickCorrect !== false && numberCorrect === true;
+      if (isNew && !known && !retaught) {
+        // 没考对：不记分，先退回重听一遍，再考一次（只退一次；公式选项重新打乱）
+        retaught = true;
+        step = 'learn';
+        startTeach(card);
+        render();
+        return;
+      }
       finishScience(card, isNew, known);
       if (isNew) advance();
-      else { step = 'learn'; render(); }
+      else { step = 'learn'; startTeach(card); render(); }
     };
   }
 
@@ -374,9 +411,17 @@ export async function renderScience(app, root) {
     });
     root.querySelector('#next-q').onclick = () => {
       const known = pickedIdx === q.answer;
+      if (isNew && !known && !retaught) {
+        // 没考对：不记分，先退回重听一遍，再换一道基础题考（只退一次）
+        retaught = true;
+        step = 'learn';
+        startTeach(card);
+        render();
+        return;
+      }
       finishScience(card, isNew, known);
       if (isNew) advance();
-      else { step = 'learn'; render(); }
+      else { step = 'learn'; startTeach(card); render(); }
     };
   }
 

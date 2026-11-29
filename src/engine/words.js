@@ -125,3 +125,26 @@ export function buildWordQuiz(entry, entries, mode) {
   }
   return { mode: 'listen', prompt: '', promptLang: 'en', speak: entry.word, options, answer: entry.word };
 }
+
+/**
+ * 老师带着学：一个词拆成一句一句教，每步只给一行、先听再看。
+ * listen（先听这个词）→ gloss（是什么意思）→ hook（怎么记，没有钩子就跳过）
+ * → example（看个例子，没有例句就跳过）→ 然后三方向考。
+ * 每步：{ id, lang, say（这步读出来的话）, title（这步叫什么）, text（这行显示什么）,
+ * sub（小字）, next（下一步按钮的字） }。空的释义/钩子/例句直接跳过，不出空步。
+ */
+export function wordTeachSteps(entry) {
+  const steps = [
+    { id: 'listen', lang: 'en', say: entry.word, title: '先听', text: entry.word, sub: '听一听，再自己出声读一遍', next: '我读好了，下一步' },
+  ];
+  if (entry.gloss) {
+    steps.push({ id: 'gloss', lang: 'zh', say: entry.gloss, title: '是什么意思', text: entry.gloss, sub: entry.pos || '', next: '懂了，下一步' });
+  }
+  if (entry.hook) {
+    steps.push({ id: 'hook', lang: 'zh', say: entry.hook, title: '怎么记', text: entry.hook, sub: '', next: '记住了，下一步' });
+  }
+  if (entry.example) {
+    steps.push({ id: 'example', lang: 'en', say: entry.example, title: '看个例子', text: entry.example, sub: entry.example_cn || '', next: '看懂了，开始考' });
+  }
+  return steps;
+}

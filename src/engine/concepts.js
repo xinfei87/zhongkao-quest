@@ -79,3 +79,26 @@ export function pickConceptCheckQuestion(topicId, questions, attempt = 0) {
   const pool = basics.length ? basics : ofTopic;
   return pool[attempt % pool.length];
 }
+
+/**
+ * 老师带着学：一张概念卡拆成一句一句教，每步只给一行、先听再看。
+ * what（它是什么）→ trick（怎么记，没有口诀就跳过）→ why（为什么重要）
+ * → pitfall（小心别错，写了“暂无”的跳过）→ 然后 1 道基础题考出来。
+ * 每步：{ id, lang, say（这步读出来的话）, title（这步叫什么）, text（这行显示什么）,
+ * sub（小字）, next（下一步按钮的字） }。
+ */
+export function conceptTeachSteps(card) {
+  const steps = [
+    { id: 'what', lang: 'zh', say: card.what, title: '它是什么', text: card.what, sub: '', next: '懂了，下一步' },
+  ];
+  if (card.trick) {
+    steps.push({ id: 'trick', lang: 'zh', say: card.trick, title: '怎么记', text: card.trick, sub: '', next: '记住了，下一步' });
+  }
+  if (card.why) {
+    steps.push({ id: 'why', lang: 'zh', say: card.why, title: '为什么重要', text: card.why, sub: '', next: '明白了，下一步' });
+  }
+  if (card.pitfall && card.pitfall !== '暂无') {
+    steps.push({ id: 'pitfall', lang: 'zh', say: card.pitfall, title: '小心别错', text: card.pitfall, sub: '', next: '知道了，开始考' });
+  }
+  return steps;
+}
