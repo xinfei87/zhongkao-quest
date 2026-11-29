@@ -9,6 +9,7 @@ import { dayKey, addDays, formatUpdateTime, versionLine } from '../src/util.js';
 import { buildSpeakPlan, detectLang, splitUtterances } from '../src/engine/readaloud.js';
 import { defaultState, migrateProfile } from '../src/store/local.js';
 import { joinStarterWords, applyPlacement, todayWordPlan, recordWordCard, buildWordQuiz, wordStats, ensureWordDaily, countWordLearned, WORDS_PER_DAY, WORD_STARTER_TOTAL } from '../src/engine/words.js';
+import { todayConceptPlan, recordConceptCard, pickConceptCheckQuestion, conceptStats, ensureConceptDaily, countConceptLearned, CONCEPTS_PER_DAY, CONCEPT_TOTAL } from '../src/engine/concepts.js';
 
 test('朗读按中文和英文切换语言', () => {
   assert.equal(detectLang('选出正确答案'), 'zh-CN');
@@ -1354,4 +1355,101 @@ test('学单词：进度统计与当天计数', () => {
   assert.deepEqual(s.wordDaily, { date: '2026-12-03', newLearned: 1, reviewed: 1 });
   ensureWordDaily(s, '2026-12-04');
   assert.deepEqual(s.wordDaily, { date: '2026-12-04', newLearned: 0, reviewed: 0 }, '换天清零');
+});
+
+/* ---------- 学概念（社会先学） ---------- */
+
+const conceptFakeCards = [
+  { topicId: 'cns_001', what: '权利是依法可以做的事，义务是依法必须做的事。', why: '享受权利的同时也要尽义务。', pitfall: '有言论自由也不能损害别人。', trick: '权利是“可以做”，义务是“必须做”。' },
+  { topicId: 'cns_002', what: '公民的基本权利包括人身自由、政治权利等。', why: '选举权是政治权利。', pitfall: '受教育既是权利也是义务。', trick: '三类权利对号入座。' },
+  { topicId: 'cns_016', what: '1840年鸦片战争爆发，中国近代史由此开始。', why: '战后签订《南京条约》。', pitfall: '林则徐领导虎门销烟。', trick: '1840 鸦片战争，中国近代史开端。' },
+  { topicId: 'cns_062', what: '1851年，洪秀全在广西金田村起义。', why: '太平天国定都天京。', pitfall: '1856年天京事变让运动由盛转衰。', trick: '1851 金田起义 → 1856 天京事变 → 1864 天京陷落。' },
+  { topicId: 'cns_085', what: '大洲分界线是地图上用来区分相邻大洲的界线。', why: '读图时沿着分界线看。', pitfall: '暂无', trick: '沿着分界线看，认清两侧各是哪洲。' },
+  { topicId: 'cns_086', what: '世界各地的气候分成不同类型。', why: '看世界气候分布图。', pitfall: '气候特点讲怎么样，分布讲在哪里。', trick: '以温定带，以水定型。' },
+];
+
+test('学概念：90 张卡真实数据——cns_001–cns_090 齐全，每张都有技巧且不超过 40 字', () => {
+  const cards = loadJSON('concept-cards/society-concept-cards.json');
+  assert.equal(cards.length, 90);
+  assert.equal(CONCEPT_TOTAL, 90);
+  assert.deepEqual(cards.map((c) => c.topicId), Array.from({ length: 90 }, (_, i) => `cns_${String(i + 1).padStart(3, '0')}`));
+  for (const c of cards) {
+    assert.ok(c.what, `${c.topicId} 要有“是什么”`);
+    assert.ok(c.why, `${c.topicId} 要有“为什么重要”`);
+    assert.ok(c.pitfall, `${c.topicId} 要有易错点`);
+    assert.ok(c.trick && c.trick.length <= 40, `${c.topicId} 的“怎么记”要有一句、不超过 40 字`);
+  }
+  // 口诀类技巧必须原样在卡里：朝代歌开头、核心价值观 24 字、时间锚点
+  const byId = Object.fromEntries(cards.map((c) => [c.topicId, c]));
+  assert.equal(byId.cns_011.trick, '夏商与西周，东周分两段。');
+  assert.equal(byId.cns_010.trick, '三层各 8 字：富强民主文明和谐，自由平等公正法治，爱国敬业诚信友善。');
+  assert.equal(byId.cns_018.trick, '1919 五四 → 1921 建党 → 1949 建国。');
+});
+
+test('学概念：新档自带概念卡状态字段', () => {
+  const s = defaultState();
+  assert.deepEqual(s.conceptCards, {});
+  assert.equal(s.conceptDaily, null);
+});
+
+test('学概念：当天计划先复习到期的、再学 3 张新卡', () => {
+  const s = defaultState();
+  recordConceptCard(s, 'cns_001', true, '2026-11-29');
+  // cns_001 1 盒、3 天后到期：12-02 当天它就是复习项，排在新卡前面
+  const plan = todayConceptPlan(s, conceptFakeCards, '2026-12-02');
+  assert.deepEqual(plan.review.map((c) => c.topicId), ['cns_001']);
+  assert.deepEqual(plan.newCards.map((c) => c.topicId), ['cns_002', 'cns_016', 'cns_062']);
+  assert.equal(plan.newCards.length, CONCEPTS_PER_DAY);
+});
+
+test('学概念：盒子间隔——考对升盒、错了回 0 盒、3 盒封顶', () => {
+  const s = defaultState();
+  recordConceptCard(s, 'cns_016', true, '2026-11-29');
+  assert.deepEqual(s.conceptCards.cns_016, { box: 1, due: '2026-12-02', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 1);
+  recordConceptCard(s, 'cns_016', true, '2026-12-02');
+  assert.deepEqual(s.conceptCards.cns_016, { box: 2, due: '2026-12-09', learnedAt: '2026-11-29' });
+  recordConceptCard(s, 'cns_016', true, '2026-12-09');
+  assert.deepEqual(s.conceptCards.cns_016, { box: 3, due: '2026-12-23', learnedAt: '2026-11-29' });
+  recordConceptCard(s, 'cns_016', true, '2026-12-23');
+  assert.equal(s.conceptCards.cns_016.box, 3, '3 盒封顶，不会再升');
+  assert.equal(s.conceptCards.cns_016.due, '2027-01-06');
+  recordConceptCard(s, 'cns_062', false, '2026-11-29');
+  assert.deepEqual(s.conceptCards.cns_062, { box: 0, due: '2026-11-30', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 4, '错了不给分，考对才给');
+});
+
+test('学概念：考题从这考点里挑基础题，复习时轮着换一道', () => {
+  const questions = loadJSON('questions/society.json');
+  const q0 = pickConceptCheckQuestion('cns_001', questions, 0);
+  assert.ok(q0, 'cns_001 应有基础题可考');
+  assert.equal(q0.topicId, 'cns_001');
+  assert.equal(q0.difficulty, 'basic');
+  assert.equal(q0.choices.length, 4);
+  assert.ok(q0.choices.some((c) => c.key === q0.answer), '答案字母必须在选项里');
+  const q1 = pickConceptCheckQuestion('cns_001', questions, 1);
+  assert.ok(q1 && q1.id !== q0.id, '第 2 次考应换一道基础题');
+  assert.equal(pickConceptCheckQuestion('cns_999', questions, 0), null, '没有这考点返回 null');
+  // 90 个考点每个都至少有一道基础题可考
+  const cards = loadJSON('concept-cards/society-concept-cards.json');
+  for (const c of cards) {
+    assert.ok(pickConceptCheckQuestion(c.topicId, questions, 0), `${c.topicId} 没有基础题可考`);
+  }
+});
+
+test('学概念：进度统计与当天计数', () => {
+  const s = defaultState();
+  recordConceptCard(s, 'cns_001', true, '2026-11-29');
+  recordConceptCard(s, 'cns_002', true, '2026-11-29');
+  recordConceptCard(s, 'cns_001', true, '2026-12-02');
+  recordConceptCard(s, 'cns_001', true, '2026-12-09');
+  const st = conceptStats(s, 90, '2026-12-09');
+  assert.equal(st.learned, 2);
+  assert.equal(st.mastered, 1, 'cns_001 到 3 盒算掌握，cns_002 还在 1 盒');
+  assert.equal(st.dueToday, 1, 'cns_002 12-02 到期，12-09 当天待复习');
+  countConceptLearned(s, true, '2026-12-09');
+  countConceptLearned(s, false, '2026-12-09');
+  assert.deepEqual(s.conceptDaily, { date: '2026-12-09', newLearned: 1, reviewed: 1 });
+  ensureConceptDaily(s, '2026-12-10');
+  assert.deepEqual(s.conceptDaily, { date: '2026-12-10', newLearned: 0, reviewed: 0 }, '换天清零');
 });

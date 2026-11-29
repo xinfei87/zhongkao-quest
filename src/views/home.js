@@ -1,6 +1,7 @@
 import { dayKey, esc, versionLine } from '../util.js';
 import { pickSubject, weekStats } from '../engine/scheduler.js';
 import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
+import { conceptStats, CONCEPT_TOTAL } from '../engine/concepts.js';
 import { saveState } from '../store/local.js';
 
 export function renderHome(app, root) {
@@ -77,6 +78,19 @@ export function renderHome(app, root) {
       </div>
     </section>
 
+    <section class="card" style="margin-top:12px">
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title">🏛️ 先学：社会概念</div>
+          <div class="row-sub">${(() => {
+            const cs = conceptStats(s, CONCEPT_TOTAL, today);
+            return `90 张概念卡，一张卡 + 一道基础题考出来 · 已学 ${cs.learned}/${cs.total} · 已掌握 ${cs.mastered} 张 · 今天待复习 ${cs.dueToday} 张`;
+          })()}</div>
+        </div>
+        <button class="btn btn-sm" id="go-concepts">开始学概念</button>
+      </div>
+    </section>
+
     <h2 class="sec-title">这 7 天</h2>
     <div class="grid-3">
       <div class="stat"><b>${week.days}</b><span>练习天数</span></div>
@@ -106,6 +120,7 @@ export function renderHome(app, root) {
   root.querySelector('#wrong').onclick = () => app.startWrongReview();
   root.querySelector('#go-labs').onclick = () => app.go('labs');
   root.querySelector('#go-words').onclick = () => app.go('words');
+  root.querySelector('#go-concepts').onclick = () => app.go('concepts');
 
   // V2：孩子档案引导（首次打开填一次）。没有密码，每天打开就是自己的进度。
   const obDone = root.querySelector('#ob-done');
