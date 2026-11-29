@@ -60,6 +60,19 @@ export function loadStarterWords() {
   return starterPromise;
 }
 
+/** 社会概念卡（data/concept-cards/society-concept-cards.json，90 张：是什么/为什么重要/易错点/怎么记）。 */
+let conceptCardsPromise = null;
+export function loadConceptCards() {
+  if (!conceptCardsPromise) {
+    conceptCardsPromise = (async () => {
+      const index = await loadIndex();
+      const v = String(index.generatedAt || '').slice(0, 10).replace(/-/g, '');
+      return getJSON('concept-cards/society-concept-cards.json', v);
+    })();
+  }
+  return conceptCardsPromise;
+}
+
 export async function loadSubject(id) {
   if (cache.has(id)) return cache.get(id);
   const index = await loadIndex();

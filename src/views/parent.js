@@ -7,6 +7,7 @@ import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, g
 import { encryptSharedKey } from '../engine/siteauth.js';
 import { loadSubject } from '../data.js';
 import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
+import { conceptStats, CONCEPT_TOTAL } from '../engine/concepts.js';
 import {
   computeToday, todayCardHTML,
   computeMastery, masteryHTML,
@@ -82,6 +83,17 @@ export function renderParent(app, root) {
         return `<div class="row"><div class="row-main"><div class="row-title">基础 100 词</div>
           <div class="row-sub">已学 ${ws.learned}/${ws.total} · 已掌握（3 盒） ${ws.mastered} 个 · 今天待复习 ${ws.dueToday} 个</div></div></div>
           <p class="hint" style="margin-top:8px">${wd ? `今天新学 ${wd.newLearned} 个、复习了 ${wd.reviewed} 个。` : '今天还没学词。'}“掌握”指三方向都答对、升到 3 盒；摸底时自认会的词 3 天后会回来复查验证。</p>`;
+      })()}
+    </div>
+
+    <h2 class="sec-title">概念掌握（社会 · 先学）</h2>
+    <div class="card" style="padding:14px 18px">
+      ${(() => {
+        const cs = conceptStats(s, CONCEPT_TOTAL, dayKey());
+        const cd = s.conceptDaily?.date === dayKey() ? s.conceptDaily : null;
+        return `<div class="row"><div class="row-main"><div class="row-title">社会概念卡 90 张</div>
+          <div class="row-sub">已学 ${cs.learned}/${cs.total} · 已掌握（3 盒） ${cs.mastered} 张 · 今天待复习 ${cs.dueToday} 张</div></div></div>
+          <p class="hint" style="margin-top:8px">${cd ? `今天新学 ${cd.newLearned} 张、复习了 ${cd.reviewed} 张。` : '今天还没学概念卡。'}“掌握”指一张卡的基础题考对、升到 3 盒；“这个我会了”的卡 3 天后会回来用基础题复查验证。</p>`;
       })()}
     </div>
 

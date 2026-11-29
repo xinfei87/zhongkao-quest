@@ -13,6 +13,7 @@ import { renderRewards } from './views/rewards.js';
 import { renderParent } from './views/parent.js';
 import { renderTeacher } from './views/teacher.js';
 import { renderWords } from './views/words.js';
+import { renderConcepts } from './views/concepts.js';
 import { isSiteAuthed, markSiteAuthed, isSiteAccount, decryptSharedKey, loadSharedPack } from './engine/siteauth.js';
 import { hasAnyTeacherKey, saveTeacherKey, isValidTeacherKey } from './engine/teacher.js';
 
@@ -167,6 +168,8 @@ const app = {
       case 'teacher': renderTeacher(this, view); break;
       // 单词先学：英语从零开始（摸底 → 每天 5 个新词 → 三方向考 → 间隔重复）
       case 'words': renderWords(this, view); break;
+      // 概念先学：社会先学（一张卡 + 一道基础题考出来 → 间隔重复）
+      case 'concepts': renderConcepts(this, view); break;
       default: renderHome(this, view);
     }
   },
