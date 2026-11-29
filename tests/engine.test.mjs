@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { judgeNumeric, judgeChoice, judgeShort, judge, inputCount } from '../src/engine/judge.js';
-import { diagnose, buildHardIndex, pickConfirmQuestion } from '../src/engine/backtrack.js';
+import { diagnose, buildHardIndex, pickConfirmQuestion, pickVariantQuestion } from '../src/engine/backtrack.js';
+import { buildGroupsIndex, isHidden, isPickable, EMPTY_GROUPS } from '../src/engine/groups.js';
+import { sequenceRatio } from '../scripts/build-question-groups.mjs';
 import { recordAnswer, buildSession, pickFocusTopic, groupByTopic, completeSession, markAnsweredOnce, weekStats, addDailyMinutes } from '../src/engine/scheduler.js';
 import { dayKey, addDays, formatUpdateTime, versionLine } from '../src/util.js';
 import { buildSpeakPlan, detectLang, splitUtterances } from '../src/engine/readaloud.js';
@@ -226,7 +228,6 @@ test('收关：连击按天累加，同日不重复加', () => {
 // ---- V2：实验室匹配（全量审计后的收紧规则） ----
 import { labForTopic } from '../src/labs.js';
 import { buildHintLevels } from '../src/engine/hints.js';
-import { pickVariantQuestion } from '../src/engine/backtrack.js';
 import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_CHAIN_MAX, buildArkModelChain, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
 import { createTeacherShare, decodeTeacherShare } from '../src/store/teacherShare.js';
 import { encodeState } from '../src/store/sync.js';
@@ -999,4 +1000,134 @@ test('火山轮换：主模型 429 后自动换下一个成功；网络异常不
     askTeacher({ question: { id: 'q-chain4', prompt: '题', answer: 'A' }, storage, fetchImpl: allFail }),
     /HTTP_500/,
   );
+});
+
+// ---- 轮着显示（题组） ----
+test('轮着显示：相似度算法与 Python difflib 一致', () => {
+  // 数值是 Python difflib.SequenceMatcher(None, a, b).ratio() 的实测值
+  const cases = [
+    ['哪个单词的意思是「幽默的」？', '哪个单词的意思是「背景」？', 0.8148],
+    ['解方程 2(x-3)=4-(x+1)。（只填 x 的值）', '解方程 5(x+2)-3(2x-1)=4。（只填 x 的值）', 0.7241],
+    ['铸牢中华民族共同体意识的地位是什么？', '铸牢中华民族共同体意识的含义是？', 0.8235],
+    ['This is my desk. The pencil is mine.', 'This is my desk. The pencil is his.', 0.9296],
+    ['完全不同', '毫不相干的东西', 0.1818],
+    ['甲乙丙', '丁戊己庚', 0],
+  ];
+  for (const [a, b, expected] of cases) {
+    assert.ok(Math.abs(sequenceRatio(a, b) - expected) < 0.001, `${a} / ${b}`);
+  }
+  assert.equal(sequenceRatio('', ''), 1);
+  assert.equal(sequenceRatio('abc', ''), 0);
+});
+
+test('轮着显示：题组索引双向搭子、hidden 不进搭子', () => {
+  const g = buildGroupsIndex({ hidden: ['h1'], spacingPairs: [['a1', 'a2'], ['a2', 'a3'], ['h1', 'x1']] });
+  assert.ok(isHidden('h1', g));
+  assert.ok(!isHidden('a1', g));
+  assert.deepEqual([...g.mates.get('a2')].sort(), ['a1', 'a3']);
+  assert.deepEqual([...g.mates.get('a1')], ['a2']);
+  assert.equal(g.mates.has('h1'), false);
+  assert.equal(g.mates.has('x1'), false);
+  // 搭子在 blocked 里就不能选；hidden 永远不能选；其余都能选
+  assert.equal(isPickable('a1', g, new Set(['a2'])), false);
+  assert.equal(isPickable('a1', g, new Set(['a3'])), true);
+  assert.equal(isPickable('h1', g, new Set()), false);
+  assert.equal(isPickable('a1', EMPTY_GROUPS, new Set(['a2'])), true);
+});
+
+test('轮着显示：真数据文件——338 对、0 道真重复、4 道写作专题题干已写明单元', () => {
+  const groups = loadJSON('question-groups.json');
+  assert.equal(groups.version, 1);
+  assert.deepEqual(groups.hidden, []);
+  assert.equal(groups.spacingPairs.length, 338);
+  const all = {};
+  for (const file of readdirSync(join(DATA, 'questions')).filter((f) => f.endsWith('.json'))) {
+    for (const q of loadJSON(`questions/${file}`)) all[q.id] = q;
+  }
+  const topics = {};
+  for (const file of readdirSync(join(DATA, 'topics')).filter((f) => f.endsWith('.json'))) {
+    for (const t of loadJSON(`topics/${file}`)) topics[t.id] = t;
+  }
+  const seen = new Set();
+  for (const [a, b] of groups.spacingPairs) {
+    assert.ok(all[a] && all[b], `${a} / ${b} 要在库里`);
+    assert.equal(all[a].topicId, all[b].topicId, `${a} / ${b} 必须同考点`);
+    assert.notEqual(all[a].prompt, all[b].prompt, `${a} / ${b} 题干不能完全相同`);
+    const key = [a, b].sort().join('|');
+    assert.ok(!seen.has(key), `${key} 不能重复`);
+    seen.add(key);
+  }
+  // “本单元写作专题”四道题分属不同单元、答案本来就不同，不是真重复；
+  // 题干已写明单元，混在一起做也不会含糊
+  const writing = {
+    cnc_j080_q1: '第4单元',
+    cnc_j085_q1: '第5单元',
+    cnc_j108_q1: '第3单元',
+    cnc_j118_q1: '第5单元',
+  };
+  for (const [id, unit] of Object.entries(writing)) {
+    assert.ok(all[id].prompt.includes(unit), `${id} 题干要写明${unit}`);
+  }
+  assert.notEqual(all.cnc_j080_q1.answer, all.cnc_j085_q1.answer);
+});
+
+test('轮着显示：组关时 hidden 不出、搭子不同关、搭子的搭子（最近做过）也不出', () => {
+  const topics = [
+    { id: 'T', chapter: 'c', grade: 7 },
+    { id: 'U', chapter: 'c', grade: 7 },
+  ];
+  const qs = [
+    mkQ('t1', 'T'), mkQ('t2', 'T'), mkQ('t3', 'T'),
+    mkQ('t4', 'T', 'standard'),
+    mkQ('u1', 'U'), mkQ('u2', 'U'),
+  ];
+  const groups = buildGroupsIndex({ hidden: ['t3'], spacingPairs: [['t1', 't2']] });
+  const state = { recent: [], topicStats: {}, wrongBook: [], flashcards: {} };
+  const s1 = buildSession({ subject: 'math', topics, questions: qs, state, size: 4, groups });
+  const ids1 = s1.questions.map((q) => q.id);
+  assert.equal(ids1.length, 4);
+  assert.ok(!ids1.includes('t3'), 'hidden 的题不能出');
+  assert.ok(!(ids1.includes('t1') && ids1.includes('t2')), '搭子不能同关');
+  // t2 最近做过：开场不能是 t1（t1 的搭子 t2 在 recent 里），t1 整关都不能出
+  const state2 = { recent: ['t2'], topicStats: {}, wrongBook: [], flashcards: {} };
+  const s2 = buildSession({ subject: 'math', topics, questions: qs, state: state2, size: 4, groups });
+  const ids2 = s2.questions.map((q) => q.id);
+  assert.ok(!ids2.includes('t1'), '搭子最近做过，这道也不能出');
+  assert.ok(!ids2.includes('t3'), 'hidden 的题不能出');
+  assert.equal(ids2.length, 4);
+});
+
+test('轮着显示：变式/确认题跳过 hidden 与 blocked 的搭子，回溯题也一样', () => {
+  const qbt = groupByTopic([
+    mkQ('v1', 'V'), mkQ('v2', 'V'), mkQ('v3', 'V'),
+    mkQ('w1', 'W'), mkQ('w2', 'W'),
+  ]);
+  const groups = buildGroupsIndex({ hidden: ['v3'], spacingPairs: [['v1', 'v2'], ['w1', 'w2']] });
+  // 变式：v1 是原题的搭子？不——blocked 里有 v1 时，v2 不能当变式
+  const variant = pickVariantQuestion({
+    topicId: 'V', questionsByTopic: qbt, excludeIds: ['v1'], groups, blockedIds: ['v1'],
+  });
+  assert.equal(variant, null);
+  // blocked 里没有 v1 时，v2 可以当变式；v3 是 hidden，永远跳过
+  const variant2 = pickVariantQuestion({
+    topicId: 'V', questionsByTopic: qbt, excludeIds: ['v1'], groups, blockedIds: [],
+  });
+  assert.equal(variant2.id, 'v2');
+  // 确认题同理
+  const confirm = pickConfirmQuestion({
+    topicId: 'V', questionsByTopic: qbt, excludeIds: ['v1'], groups, blockedIds: ['v1'],
+  });
+  assert.equal(confirm, null);
+  // 回溯：W 考点的题里 w1 在 blocked 里、w2 是 w1 的搭子，都不能出，只能出 w3
+  const diag = diagnose({
+    topicId: 'C', deps: [{ from: 'W', to: 'C', strength: 'hard' }],
+    questionsByTopic: groupByTopic([
+      mkQ('w1', 'W'), mkQ('w2', 'W'), mkQ('w3', 'W'),
+    ]),
+    topicById: { C: { id: 'C', name: 'C' }, W: { id: 'W', name: 'W', description: 'x' } },
+    groups, blockedIds: ['w1'],
+  });
+  assert.ok(diag);
+  assert.deepEqual(diag.questions.map((q) => q.id), ['w3']);
+  assert.ok(diag.questions.every((q) => q.id !== 'v3'), '回溯题不能是 hidden');
 });

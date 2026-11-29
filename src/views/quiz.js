@@ -2,6 +2,7 @@ import { esc, toast, openSheet, closeSheet, vibrate, dayKey } from '../util.js';
 import { judge, inputCount } from '../engine/judge.js';
 import { groupByTopic, recordAnswer, recordFlashcard, markShaky, completeSession, markAnsweredOnce, addDailyMinutes } from '../engine/scheduler.js';
 import { pickConfirmQuestion, pickVariantQuestion, diagnose } from '../engine/backtrack.js';
+import { EMPTY_GROUPS } from '../engine/groups.js';
 import { buildHintLevels, HINT_LEVELS } from '../engine/hints.js';
 import { buildSpeakPlan } from '../engine/readaloud.js';
 import { askTeacher, askTeacherFollowUp, hasAnyTeacherKey, readTeacherCache, readTeacherThread, writeTeacherThread, clearTeacherThread, clearTeacherCache, TEACHER_KEY_URL, TEACHER_ARK_KEY_URL } from '../engine/teacher.js';
@@ -39,6 +40,20 @@ export function renderQuiz(app, root) {
   ];
   const wrongByTopic = new Map();
   const answeredIds = new Set();
+  // 轮着显示：题组索引跟 session 走（小测没有就当没有约束）。
+  const groups = session.groups || EMPTY_GROUPS;
+  /** blocked 集：本关已答 + 步骤里已有的题 + 最近做过的题。
+   * 确认题/变式题是替原题再测，把原题 id 剔掉（原题的搭子照常能当变式）；
+   * 回溯题是新内容，原题要留着（传 null 就不剔）。 */
+  const blockedFor = (sourceId) => {
+    const s = new Set([
+      ...answeredIds,
+      ...steps.filter((x) => x.q).map((x) => x.q.id),
+      ...(state.recent || []),
+    ]);
+    if (sourceId) s.delete(sourceId);
+    return [...s];
+  };
   // V2：提示改成三级逐级展开。hintShown 记每道题看过几级提示（影响首答得分判定），
   // 绝不允许像旧版那样点一次按钮就消失、且不留任何文字。
   const hintShown = new Map();
@@ -673,6 +688,8 @@ export function renderQuiz(app, root) {
           topicId: q.topicId,
           questionsByTopic,
           excludeIds: [...answeredIds, q.id, ...steps.filter((s) => s.q).map((s) => s.q.id)],
+          groups,
+          blockedIds: blockedFor(q.id),
         });
         if (confirm) {
           insert = { kind: 'q', q: confirm, confirm: true };
@@ -685,6 +702,8 @@ export function renderQuiz(app, root) {
           deps: data.deps,
           questionsByTopic,
           topicById: data.topicById,
+          groups,
+          blockedIds: blockedFor(null),
         });
         if (diag) {
           insert = { kind: 'backtrack', payload: diag };
@@ -700,6 +719,8 @@ export function renderQuiz(app, root) {
       topicId: q.topicId,
       questionsByTopic,
       excludeIds: [q.id, ...answeredIds, ...steps.filter((s) => s.q).map((s) => s.q.id)],
+      groups,
+      blockedIds: blockedFor(q.id),
     });
     const remain = remainingToClear(q.variantOf || q.id);
     const lab = labForTopic(topic, session.subject);

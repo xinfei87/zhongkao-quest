@@ -2,6 +2,16 @@
  * 轻量先修回溯：只沿 hard 边，最多 2 层，追加题不超过 3 道。
  * 纯函数，便于单元测试。
  */
+import { isPickable, EMPTY_GROUPS } from './groups.js';
+
+/** 轮着显示的通用过滤：排除 hidden 题、排除 blocked 里的题本身及其搭子。
+ * excludeIds（不能再选的题本身）和 blockedIds（不能选的题及其搭子）是两回事，
+ * 不能混在一起：变式/确认题替原题再测，原题在 excludeIds 里、但不在
+ * blockedIds 里——原题的搭子照常能当变式；回溯题是新内容，原题两边都要留着。 */
+function filterPickable(pool, excludeIds, groups, blockedIds) {
+  const blocked = new Set(blockedIds || []);
+  return pool.filter((q) => !excludeIds.includes(q.id) && !blocked.has(q.id) && isPickable(q.id, groups, blocked));
+}
 
 /** to -> [from...]，只保留 hard 边 */
 export function buildHardIndex(deps = []) {
@@ -26,7 +36,7 @@ const isBasic = (q) => q.difficulty === 'basic';
  * @param {number} [p.maxQuestions=3]
  * @returns {{path:string[], root:string, questions:Array, flashcard:object}|null}
  */
-export function diagnose({ topicId, deps, questionsByTopic, topicById, maxDepth = 2, maxQuestions = 3 }) {
+export function diagnose({ topicId, deps, questionsByTopic, topicById, maxDepth = 2, maxQuestions = 3, groups = EMPTY_GROUPS, blockedIds = [] }) {
   const hard = buildHardIndex(deps);
   const levels = [[topicId]];
   const seen = new Set([topicId]);
@@ -61,7 +71,7 @@ export function diagnose({ topicId, deps, questionsByTopic, topicById, maxDepth 
   for (const layer of layers) {
     for (const id of layer.ids) {
       if (questions.length >= maxQuestions) break;
-      const pool = (questionsByTopic.get(id) || []).filter((q) => !used.has(q.id));
+      const pool = filterPickable(questionsByTopic.get(id) || [], [...used], groups, blockedIds);
       const basic = pool.filter(isBasic);
       const take = (basic.length ? basic : pool).slice(0, Math.min(2, maxQuestions - questions.length));
       if (!take.length) continue;
@@ -102,8 +112,8 @@ export function diagnose({ topicId, deps, questionsByTopic, topicById, maxDepth 
 }
 
 /** 连错后的「基础确认题」：同考点、非本题、优先 basic */
-export function pickConfirmQuestion({ topicId, questionsByTopic, excludeIds = [] }) {
-  const pool = (questionsByTopic.get(topicId) || []).filter((q) => !excludeIds.includes(q.id));
+export function pickConfirmQuestion({ topicId, questionsByTopic, excludeIds = [], groups = EMPTY_GROUPS, blockedIds = [] }) {
+  const pool = filterPickable(questionsByTopic.get(topicId) || [], excludeIds, groups, blockedIds);
   if (!pool.length) return null;
   const basic = pool.filter(isBasic);
   return (basic.length ? basic : pool)[0];
@@ -114,8 +124,8 @@ export function pickConfirmQuestion({ topicId, questionsByTopic, excludeIds = []
  * 答对变式题才算一次有效——背住原题答案是过不了关的。
  * 没有其他同考点题时返回 null，调用方再回落到原题。
  */
-export function pickVariantQuestion({ topicId, questionsByTopic, excludeIds = [] }) {
-  const pool = (questionsByTopic.get(topicId) || []).filter((q) => !excludeIds.includes(q.id));
+export function pickVariantQuestion({ topicId, questionsByTopic, excludeIds = [], groups = EMPTY_GROUPS, blockedIds = [] }) {
+  const pool = filterPickable(questionsByTopic.get(topicId) || [], excludeIds, groups, blockedIds);
   if (!pool.length) return null;
   const basic = pool.filter(isBasic);
   return (basic.length ? basic : pool)[0];
