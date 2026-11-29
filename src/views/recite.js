@@ -7,6 +7,7 @@ import { esc, dayKey } from '../util.js';
 import { addDailyMinutes } from '../engine/scheduler.js';
 import { loadReciteItems } from '../data.js';
 import {
+  RECITE_PER_DAY,
   todayRecitePlan,
   recordReciteCard,
   ensureReciteDaily,
@@ -112,7 +113,7 @@ export async function renderRecite(app, root) {
       </div>
       <div class="card">
         <h3>其他科目也在“先学”</h3>
-        <p class="muted">英语单词、社會概念卡、科学公式卡都已上线；八上八下、九上九下的古诗词和文言文重点句正在排队。</p>
+        <p class="muted">英语单词、社會概念卡、科学公式卡都已上线；九上九下的古诗词和文言文重点句正在排队。</p>
       </div>
       <div class="row"><button id="recite-redo" class="btn ghost" type="button">重新开始</button></div>
     </div>`;
@@ -227,7 +228,7 @@ export async function renderRecite(app, root) {
       <div class="card">
         <h2>今天的默写做完了 ✓</h2>
         <p>新学 ${sessionNew} 首 · 复习 ${sessionReviewed} 首 · 默对 ${sessionOk} 首</p>
-        <p class="muted">每天 2 首新诗，25 首十三天默完；错了的明天回来再默。</p>
+        <p class="muted">每天 2 首新诗，${items.length} 首${Math.ceil(items.length / RECITE_PER_DAY)}天默完；错了的明天回来再默。</p>
         <button id="recite-home" class="btn primary" type="button">回首页</button>
       </div>
     </div>`;

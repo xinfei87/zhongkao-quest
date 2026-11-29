@@ -112,7 +112,7 @@ export function renderHome(app, root) {
           <div class="row-title">📝 先学：语文默写</div>
           <div class="row-sub">${(() => {
             const rs = reciteStats(s, RECITE_TOTAL, today);
-            return `25 首古诗词：填空过一遍、整首打字默写 · 已学 ${rs.learned}/${rs.total} · 已掌握 ${rs.mastered} 首 · 今天待复习 ${rs.dueToday} 首`;
+            return `${rs.total} 首古诗词：填空过一遍、整首打字默写 · 已学 ${rs.learned}/${rs.total} · 已掌握 ${rs.mastered} 首 · 今天待复习 ${rs.dueToday} 首`;
           })()}</div>
         </div>
         <button class="btn btn-sm" id="go-recite">开始默写</button>

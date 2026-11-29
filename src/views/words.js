@@ -157,7 +157,7 @@ export async function renderWords(app, root) {
       </section>
       <section class="card">
         <div class="row-title">其他科目也在“先学”</div>
-        <div class="row-sub">社会概念卡已经上线；科学公式卡已经上线；语文默写 A 批（七上七下 25 首）已经上线；八上八下、九上九下的古诗词和文言文重点句正在排队。</div>
+        <div class="row-sub">社会概念卡已经上线；科学公式卡已经上线；语文默写 A 批七上七下、B 批八上八下共 56 首已经上线；九上九下的古诗词和文言文重点句正在排队。</div>
       </section>`;
     wireBack();
     const start = root.querySelector('#start');
