@@ -1583,12 +1583,12 @@ const reciteFakeItems = [
   { id: 'rec_003', topicId: 'cnc_j004', title: '闻王昌龄左迁龙标遥有此寄', author: '李白', kind: 'poem', lines: ['杨花落尽子规啼，闻道龙标过五溪。', '我寄愁心与明月，随君直到夜郎西。'], gloss: '李白听说好友被贬。', blanks: [{ line: 0, word: '子规啼' }, { line: 1, word: '明月' }], trick: '背法：明月是寄愁的信。' },
 ];
 
-test('语文默写：56 首真实数据——七上 + 七下 25 首 + 八上 + 八下 31 首，每首都有白话解释、挖空点和背法', () => {
+test('语文默写：86 首真实数据——七上 + 七下 25 首 + 八上 + 八下 31 首 + 九上 + 九下 30 首，每首都有白话解释、挖空点和背法', () => {
   const items = loadJSON('recite/recite-items.json');
-  assert.equal(items.length, 56);
-  assert.equal(RECITE_TOTAL, 56);
-  assert.deepEqual(items.map((p) => p.id), Array.from({ length: 56 }, (_, i) => `rec_${String(i + 1).padStart(3, '0')}`));
-  assert.ok(items.every((p) => p.kind === 'poem'), 'A、B 批全是古诗词');
+  assert.equal(items.length, 86);
+  assert.equal(RECITE_TOTAL, 86);
+  assert.deepEqual(items.map((p) => p.id), Array.from({ length: 86 }, (_, i) => `rec_${String(i + 1).padStart(3, '0')}`));
+  assert.ok(items.every((p) => p.kind === 'poem'), 'A、B、C 批全是古诗词');
   for (const p of items) {
     assert.ok(p.title && p.author && p.topicId, `${p.id} 要有标题、作者、考点`);
     assert.ok(Array.isArray(p.lines) && p.lines.length >= 2 && p.lines.every((l) => l.length > 0), `${p.id} 要有全文逐行`);
@@ -1599,16 +1599,21 @@ test('语文默写：56 首真实数据——七上 + 七下 25 首 + 八上 + �
     assert.equal(lines.size, p.blanks.length, `${p.id} 挖空点不能在同一行`);
     for (const b of p.blanks) assert.ok(p.lines[b.line].includes(b.word), `${p.id} 挖空的词必须在那行里`);
   }
-  // 背法类技巧必须原样在库里：天净沙、山重水复、落红、春望、关雎
+  // 背法类技巧必须原样在库里：天净沙、山重水复、落红、春望、关雎、骊山怀古、木兰诗
   const byId = Object.fromEntries(items.map((p) => [p.id, p]));
   assert.equal(byId.rec_004.trick, '背法：三句景，一句人，九个词串起来。');
   assert.equal(byId.rec_020.trick, '背法：山重水复疑无路，柳暗花明又一村。');
   assert.equal(byId.rec_021.trick, '背法：落红化作春泥，更护花。');
   assert.equal(byId.rec_036.trick, '背法：国破山河在，感时花溅泪，家书抵万金。');
   assert.equal(byId.rec_044.trick, '背法：求之、思服、反侧、采之、友之、乐之。');
+  assert.equal(byId.rec_084.trick, '背法：阿房一炬，草萧疏，水萦纡，赢输都变做了土。');
+  assert.equal(byId.rec_086.trick, '背法：市鞍马、辞爷娘、赴戎机、十年归、还故乡。');
+  // 木兰诗全文 20 行，是库里最长的一首
+  assert.equal(byId.rec_086.lines.length, 20);
+  assert.equal(byId.rec_086.lines[9], '万里赴戎机，关山度若飞。');
 });
 
-test('语文默写：56 首诗的考点都在语文题库里', () => {
+test('语文默写：86 首诗的考点都在语文题库里', () => {
   const items = loadJSON('recite/recite-items.json');
   const topics = loadJSON('topics/chinese.json');
   const topicIds = new Set(topics.map((t) => t.id));
@@ -1687,7 +1692,7 @@ test('语文默写：进度统计与当天计数', () => {
   recordReciteCard(s, 'rec_002', true, '2026-11-29');
   recordReciteCard(s, 'rec_001', true, '2026-12-02');
   recordReciteCard(s, 'rec_001', true, '2026-12-09');
-  const st = reciteStats(s, 56, '2026-12-09');
+  const st = reciteStats(s, 86, '2026-12-09');
   assert.equal(st.learned, 2);
   assert.equal(st.mastered, 1, 'rec_001 到 3 盒算掌握，rec_002 还在 1 盒');
   assert.equal(st.dueToday, 1, 'rec_002 12-02 到期，12-09 当天待复习');

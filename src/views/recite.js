@@ -113,7 +113,7 @@ export async function renderRecite(app, root) {
       </div>
       <div class="card">
         <h3>其他科目也在“先学”</h3>
-        <p class="muted">英语单词、社會概念卡、科学公式卡都已上线；九上九下的古诗词和文言文重点句正在排队。</p>
+        <p class="muted">英语单词、社會概念卡、科学公式卡都已上线；文言文重点句正在排队。</p>
       </div>
       <div class="row"><button id="recite-redo" class="btn ghost" type="button">重新开始</button></div>
     </div>`;

@@ -115,7 +115,7 @@ export function renderParent(app, root) {
       ${(() => {
         const rs = reciteStats(s, RECITE_TOTAL, dayKey());
         const rd = s.reciteDaily?.date === dayKey() ? s.reciteDaily : null;
-        return `<div class="row"><div class="row-main"><div class="row-title">古诗词默写 ${rs.total} 首（七上 + 七下 + 八上 + 八下）</div>
+        return `<div class="row"><div class="row-main"><div class="row-title">古诗词默写 ${rs.total} 首（七上到九下）</div>
           <div class="row-sub">已学 ${rs.learned}/${rs.total} · 已掌握（3 盒） ${rs.mastered} 首 · 今天待复习 ${rs.dueToday} 首</div></div></div>
           <p class="hint" style="margin-top:8px">${rd ? `今天新学 ${rd.newLearned} 首、复习了 ${rd.reviewed} 首。` : '今天还没默写。'}“掌握”指整首打字默写全对、升到 3 盒；“这个我会了”的诗 3 天后会回来打字复查验证。</p>`;
       })()}
