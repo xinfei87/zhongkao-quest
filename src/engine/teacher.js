@@ -20,19 +20,39 @@ export const TEACHER_CACHE_PREFIX = 'zkq_teacher_';
 export const TEACHER_PROVIDER_LS = 'zkq_teacher_provider';
 export const TEACHER_ARK_KEY_LS = 'zkq_teacher_ark_key';
 export const TEACHER_ARK_MODEL_LS = 'zkq_teacher_ark_model';
-/** 火山老师默认模型：Seed 2.1 Lite——最新一代小模型，讲初三基础题够准、回得快
- * （¥0.8/百万输入 + ¥2.7/百万输出；一道题约 ¥0.002，一天 20 次约 ¥0.04）。
- * 作文批改（第二批）用 Seed 2.1 Pro（¥6 + ¥30，最准，一周才一篇，等得起）。
- * 语音（第二批）用 doubao-tts。价格以方舟控制台为准。 */
-export const TEACHER_ARK_DEFAULT_MODEL = 'doubao-seed-2.1-lite';
-/** 家长入口下拉框里的精选模型：默认在最前，Pro 是“最准”档，其余是备选。
- * 模型名以方舟控制台“开通管理”里显示的为准；调不通时改用该模型的推理接入点 ID（ep- 开头）。 */
+/** 火山老师默认模型：Seed 2.1 Pro——豆包最准的一档，讲题、改作文都用它。
+ * 飞哥 2026-11-29 定：省钱不是目的，提效才是目的。一道题约 ¥0.02，
+ * 一天 20 次约 ¥0.4，一个月约 ¥12；免费额度还够用很久（见轮换链）。
+ * 作文批改（第二批）同样走这条链；语音（第二批）用 doubao-tts。
+ * 价格以方舟控制台为准。 */
+export const TEACHER_ARK_DEFAULT_MODEL = 'doubao-seed-2.1-pro';
+/** 火山精选模型（飞哥 2026-11-29 已全部开通，各有 50 万 token 免费额度，
+ * Evolving 有 550 万；2.0-mini 只剩 11.4 万、已不用）。
+ * 既是家长入口下拉框的选项，也是轮换链的顺序：主模型额度用完/限流/挂了，
+ * 自动按这个顺序换下一个，家长不用管。模型名以控制台“开通管理”里显示的为准；
+ * 某个名字调不通会报 404，链会自动跳过它。 */
 export const TEACHER_ARK_MODELS = [
-  { id: 'doubao-seed-2.1-lite', label: 'Seed 2.1 Lite（默认：快，讲基础题够准）' },
-  { id: 'doubao-seed-2.1-pro', label: 'Seed 2.1 Pro（最准：讲难题、改作文用，慢一点）' },
+  { id: 'doubao-seed-2.1-pro', label: 'Seed 2.1 Pro（默认：最准，讲题/改作文）' },
+  { id: 'doubao-seed-evolving', label: 'Seed Evolving（最新旗舰，免费额度最多）' },
+  { id: 'doubao-seed-2.1-turbo', label: 'Seed 2.1 Turbo（又快又准）' },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro（数学推理强）' },
+  { id: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro（中文强）' },
+  { id: 'doubao-seed-2.0-pro', label: 'Seed 2.0 Pro（旗舰备选）' },
+  { id: 'doubao-seed-2.1-lite', label: 'Seed 2.1 Lite（快，讲基础题够用）' },
   { id: 'doubao-seed-2.0-lite', label: 'Seed 2.0 Lite（均衡备选）' },
-  { id: 'doubao-seed-1-6-251015', label: 'Seed 1.6（老款备选）' },
+  { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash（快）' },
+  { id: 'glm-5.3-flash', label: 'GLM 5.3 Flash（快）' },
 ];
+/** 轮换链最多试几个模型（首选 + 5 个备选），再多孩子等太久 */
+export const TEACHER_ARK_CHAIN_MAX = 6;
+/** 轮换链：首选放最前，后面按精选列表顺序补齐、去重。 */
+export function buildArkModelChain(primary) {
+  const list = [];
+  const push = (id) => { if (id && !list.includes(id) && list.length < TEACHER_ARK_CHAIN_MAX) list.push(id); };
+  push(primary);
+  for (const m of TEACHER_ARK_MODELS) push(m.id);
+  return list;
+}
 export const TEACHER_ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
 export const TEACHER_ARK_KEY_URL = 'https://console.volcengine.com/ark';
 // V2.3：默认模型改成 gemini-3.5-flash-lite。2026-11-27 实测：老 Key 调
@@ -239,7 +259,7 @@ export async function askTeacher({
   if (provider === 'ark') {
     text = await callArkApi({
       key: requireArkKey(storage),
-      model: getArkModel(storage),
+      models: buildArkModelChain(getArkModel(storage)),
       messages: buildArkMessages({ question, topicName, myAnswer, hintsShown }),
       fetchImpl, timeoutMs,
     });
@@ -310,31 +330,47 @@ async function callGeminiApi({ key, model, systemText, contents, fetchImpl = fet
 }
 
 /**
- * 调一次火山方舟 chat completions（OpenAI 兼容接口，首问和追问共用）。
- * 鉴权是 Authorization: Bearer <Ark API Key>；模型是方舟模型名或推理接入点 ID。
- * 没开通模型会报 400（ModelNotOpen）；超时、429、空回复都抛错，调用方 catch 后回落。
+ * 调火山方舟 chat completions（OpenAI 兼容接口，首问和追问共用）。
+ * 鉴权是 Authorization: Bearer <Ark API Key>；模型按轮换链顺序试：
+ * 某个模型报 400（没开通/额度用完/名字不对）、402（余额不足）、404（模型不存在）、
+ * 429（限流）、5xx（服务端问题）时，自动换下一个模型再试；401（Key 错了）直接抛，
+ * 换模型也没用。网络不通/超时也直接抛——换模型到不了同一个地址，不让孩子干等。
+ * 链试完都没成，抛最后一个错误，调用方 catch 后回落到静态解析，页面绝不卡死。
  */
-async function callArkApi({ key, model, messages, fetchImpl = fetch, timeoutMs = 20000 }) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetchImpl(TEACHER_ARK_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages, max_tokens: 800, temperature: 0.3 }),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      if (res.status === 429) throw new Error('RATE_LIMIT');
-      throw new Error(`HTTP_${res.status}`);
+async function callArkApi({ key, model, models, messages, fetchImpl = fetch, timeoutMs = 20000 }) {
+  // models 已是排好的轮换链（askTeacher 传进来），直接用；没传才按 model 现排一条。
+  const chain = Array.isArray(models) && models.length
+    ? models.slice(0, TEACHER_ARK_CHAIN_MAX)
+    : buildArkModelChain(model);
+  const RETRYABLE = [400, 402, 404, 429, 500, 502, 503];
+  let lastError = null;
+  for (const m of chain) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetchImpl(TEACHER_ARK_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: m, messages, max_tokens: 800, temperature: 0.3 }),
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      clearTimeout(timer);
+      throw e;
     }
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content?.trim();
-    if (!text) throw new Error('EMPTY');
-    return text;
-  } finally {
     clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const text = data?.choices?.[0]?.message?.content?.trim();
+      if (text) return text;
+      lastError = new Error('EMPTY');
+      continue;
+    }
+    lastError = res.status === 429 ? new Error('RATE_LIMIT') : new Error(`HTTP_${res.status}`);
+    if (!RETRYABLE.includes(res.status)) throw lastError;
   }
+  throw lastError || new Error('EMPTY');
 }
 
 /* ================= V2.4 多轮讨论 =================
@@ -468,7 +504,7 @@ export async function askTeacherFollowUp({
   if (provider === 'ark') {
     text = await callArkApi({
       key: requireArkKey(storage),
-      model: getArkModel(storage),
+      models: buildArkModelChain(getArkModel(storage)),
       messages: buildArkMessages({ systemText: buildTeacherFollowUpSystemPrompt(userTurns), question, topicName, myAnswer, hintsShown, thread: msgs }),
       fetchImpl, timeoutMs,
     });

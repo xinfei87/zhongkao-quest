@@ -227,7 +227,7 @@ test('收关：连击按天累加，同日不重复加', () => {
 import { labForTopic } from '../src/labs.js';
 import { buildHintLevels } from '../src/engine/hints.js';
 import { pickVariantQuestion } from '../src/engine/backtrack.js';
-import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
+import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_CHAIN_MAX, buildArkModelChain, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
 import { createTeacherShare, decodeTeacherShare } from '../src/store/teacherShare.js';
 import { encodeState } from '../src/store/sync.js';
 import { computeToday, computeTrend, computeTeacherUse, computeWeakTop, masteryHTML } from '../src/views/dashboard.js';
@@ -924,13 +924,16 @@ test('火山老师：追问走 Ark 接口，system 用追问版提示词', async
   assert.deepEqual(body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user']);
 });
 
-test('火山模型选型：默认 2.1-lite；精选列表含 Pro 与备选，无重复', () => {
-  assert.equal(TEACHER_ARK_DEFAULT_MODEL, 'doubao-seed-2.1-lite');
-  assert.ok(Array.isArray(TEACHER_ARK_MODELS) && TEACHER_ARK_MODELS.length >= 3);
+test('火山模型选型：默认 2.1-pro；精选列表含 Evolving/DeepSeek/Kimi，无重复', () => {
+  assert.equal(TEACHER_ARK_DEFAULT_MODEL, 'doubao-seed-2.1-pro');
+  assert.ok(Array.isArray(TEACHER_ARK_MODELS) && TEACHER_ARK_MODELS.length >= 6);
   const ids = TEACHER_ARK_MODELS.map((m) => m.id);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.includes(TEACHER_ARK_DEFAULT_MODEL));
-  assert.ok(ids.includes('doubao-seed-2.1-pro'));
+  assert.ok(ids.includes('doubao-seed-evolving'));
+  assert.ok(ids.includes('deepseek-v4-pro'));
+  assert.ok(ids.includes('kimi-k3.1-pro'));
+  assert.ok(ids.includes('doubao-seed-2.1-lite'));
   for (const m of TEACHER_ARK_MODELS) {
     assert.equal(typeof m.id, 'string');
     assert.ok(m.id.length > 5);
@@ -939,4 +942,61 @@ test('火山模型选型：默认 2.1-lite；精选列表含 Pro 与备选，无
   }
   const storage = memStore();
   assert.equal(getArkModel(storage), TEACHER_ARK_DEFAULT_MODEL);
+});
+
+test('火山轮换链：首选在最前、去重、最多 6 个', () => {
+  const chain = buildArkModelChain('deepseek-v4-pro');
+  assert.equal(chain[0], 'deepseek-v4-pro');
+  assert.equal(chain.length, TEACHER_ARK_CHAIN_MAX);
+  assert.equal(new Set(chain).size, chain.length);
+  assert.ok(chain.includes('doubao-seed-2.1-pro'));
+  const def = buildArkModelChain(TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(def[0], TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(def.length, TEACHER_ARK_CHAIN_MAX);
+  // 首选不在精选列表里时也放最前、不丢
+  const custom = buildArkModelChain('my-custom-model');
+  assert.equal(custom[0], 'my-custom-model');
+  assert.equal(custom.length, TEACHER_ARK_CHAIN_MAX);
+});
+
+test('火山轮换：主模型 429 后自动换下一个成功；网络异常不重试直接抛', async () => {
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  const seenModels = [];
+  const fakeFetch = async (url, opts) => {
+    const model = JSON.parse(opts.body).model;
+    seenModels.push(model);
+    if (model === TEACHER_ARK_DEFAULT_MODEL) return { ok: false, status: 429 };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '换了个老师来讲。' } }] }) };
+  };
+  const q = { id: 'q-chain1', prompt: '题', answer: 'A', explanation: '略' };
+  const r = await askTeacher({ question: q, topicName: '考点', myAnswer: 'B', storage, fetchImpl: fakeFetch });
+  assert.equal(r.text, '换了个老师来讲。');
+  assert.deepEqual(seenModels.slice(0, 2), [TEACHER_ARK_DEFAULT_MODEL, 'doubao-seed-evolving']);
+
+  // 网络异常：只试一次就抛，不轮换
+  let netCalls = 0;
+  const netFail = async () => { netCalls += 1; throw new TypeError('fetch failed'); };
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-chain2', prompt: '题', answer: 'A' }, storage, fetchImpl: netFail }),
+    /fetch failed/,
+  );
+  assert.equal(netCalls, 1);
+
+  // 401（Key 错了）：只试一次就抛，换模型也没用
+  let authCalls = 0;
+  const authFail = async () => { authCalls += 1; return { ok: false, status: 401 }; };
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-chain3', prompt: '题', answer: 'A' }, storage, fetchImpl: authFail }),
+    /HTTP_401/,
+  );
+  assert.equal(authCalls, 1);
+
+  // 链上全挂：抛最后一个错误
+  const allFail = async () => ({ ok: false, status: 500 });
+  await assert.rejects(
+    askTeacher({ question: { id: 'q-chain4', prompt: '题', answer: 'A' }, storage, fetchImpl: allFail }),
+    /HTTP_500/,
+  );
 });

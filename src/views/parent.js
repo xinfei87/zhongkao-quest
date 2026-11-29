@@ -154,7 +154,7 @@ export function renderParent(app, root) {
         <div class="btn-row" id="ai-ark-model-custom-row" style="margin-top:10px${TEACHER_ARK_MODELS.some((m) => m.id === getArkModel(localStorage)) ? ';display:none' : ''}">
           <input class="answer-input" id="ai-ark-model-custom" placeholder="手动输入模型名或推理接入点 ID（ep- 开头）" style="flex:2" value="${esc(getArkModel(localStorage))}" />
         </div>
-        <p class="hint" style="margin-top:8px">取 Key：<a href="${TEACHER_ARK_KEY_URL}" target="_blank" rel="noopener noreferrer">console.volcengine.com/ark</a> → API Key 管理 → 创建 API Key（只显示一次，丢了只能重建）。<b>模型要先在“开通管理”里开通</b>，没开通会报 400：讲题默认开 ${esc(TEACHER_ARK_DEFAULT_MODEL)}；想最准就再开 doubao-seed-2.1-pro（改作文用）；语音以后用 doubao-tts。新账号每个模型通常有 50 万 token 免费额度（30 天），之后按量计费，讲题一道约 2 厘钱。</p>
+        <p class="hint" style="margin-top:8px">取 Key：<a href="${TEACHER_ARK_KEY_URL}" target="_blank" rel="noopener noreferrer">console.volcengine.com/ark</a> → API Key 管理 → 创建 API Key（只显示一次，丢了只能重建）。<b>模型要先在“开通管理”里开通</b>，没开通会报 400。下拉框里选的是主用模型——主用的额度用完、限流或挂了，系统会自动按列表顺序换下一个接着问，不用家长操心；每个模型各有 50 万 token 免费额度（Evolving 有 550 万），讲题一道约 2 分钱。</p>
       </div>
       <div class="btn-row" style="margin-top:10px">
         <button class="btn btn-sm btn-ghost" id="ai-clear">清除当前老师的 Key</button>
