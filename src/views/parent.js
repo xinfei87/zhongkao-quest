@@ -6,6 +6,7 @@ import { createTeacherShare, stripStateForShare, TEACHER_SHARE_DAYS } from '../s
 import { hasTeacherKey, getTeacherKeySuffix, saveTeacherKey, saveTeacherModel, getTeacherModel, TEACHER_DEFAULT_MODEL, TEACHER_KEY_LS, getTeacherProvider, saveTeacherProvider, hasArkKey, getArkKeySuffix, saveArkKey, saveArkModel, getArkModel, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_KEY_URL, testTeacherConnection, teacherTestMessage } from '../engine/teacher.js';
 import { encryptSharedKey } from '../engine/siteauth.js';
 import { loadSubject } from '../data.js';
+import { wordStats, WORD_STARTER_TOTAL } from '../engine/words.js';
 import {
   computeToday, todayCardHTML,
   computeMastery, masteryHTML,
@@ -71,6 +72,17 @@ export function renderParent(app, root) {
     <div class="card" style="padding:14px 18px">
       ${todayCardHTML(today)}
       <p class="hint" style="margin-top:10px">目标：每天 ${today.goal} 分钟。今日数据是本机实时的。</p>
+    </div>
+
+    <h2 class="sec-title">单词掌握（英语 · 先学）</h2>
+    <div class="card" style="padding:14px 18px">
+      ${(() => {
+        const ws = wordStats(s, WORD_STARTER_TOTAL, dayKey());
+        const wd = s.wordDaily?.date === dayKey() ? s.wordDaily : null;
+        return `<div class="row"><div class="row-main"><div class="row-title">基础 100 词</div>
+          <div class="row-sub">已学 ${ws.learned}/${ws.total} · 已掌握（3 盒） ${ws.mastered} 个 · 今天待复习 ${ws.dueToday} 个</div></div></div>
+          <p class="hint" style="margin-top:8px">${wd ? `今天新学 ${wd.newLearned} 个、复习了 ${wd.reviewed} 个。` : '今天还没学词。'}“掌握”指三方向都答对、升到 3 盒；摸底时自认会的词 3 天后会回来复查验证。</p>`;
+      })()}
     </div>
 
     <h2 class="sec-title">本周</h2>

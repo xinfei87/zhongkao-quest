@@ -24,6 +24,9 @@ export function defaultState() {
     topicStats: {},         // topicId -> {seen, correct, wrongStreak, shaky, mastered, lastSeen}
     wrongBook: [],          // {questionId, topicId, subject, count, lastWrong, status, myAnswer}
     flashcards: {},         // topicId -> {box, due}
+    wordCards: {},          // 英语单词：word -> {box, due, learnedAt}（盒子间隔重复，同考点闪卡）
+    wordPlacement: null,    // 英语单词摸底 {done, date}（会的词进 1 盒、3 天后复查验证）
+    wordDaily: null,        // 英语单词当天 {date, newLearned, reviewed}
     rewards: [
       { id: 'r1', title: '周末多玩 30 分钟游戏', cost: 120 },
       { id: 'r2', title: '选一部电影全家一起看', cost: 200 },

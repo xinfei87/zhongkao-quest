@@ -8,6 +8,7 @@ import { recordAnswer, buildSession, pickFocusTopic, groupByTopic, completeSessi
 import { dayKey, addDays, formatUpdateTime, versionLine } from '../src/util.js';
 import { buildSpeakPlan, detectLang, splitUtterances } from '../src/engine/readaloud.js';
 import { defaultState, migrateProfile } from '../src/store/local.js';
+import { joinStarterWords, applyPlacement, todayWordPlan, recordWordCard, buildWordQuiz, wordStats, ensureWordDaily, countWordLearned, WORDS_PER_DAY, WORD_STARTER_TOTAL } from '../src/engine/words.js';
 
 test('朗读按中文和英文切换语言', () => {
   assert.equal(detectLang('选出正确答案'), 'zh-CN');
@@ -1235,4 +1236,122 @@ test('轮着显示：变式/确认题跳过 hidden 与 blocked 的搭子，回�
   assert.ok(diag);
   assert.deepEqual(diag.questions.map((q) => q.id), ['w3']);
   assert.ok(diag.questions.every((q) => q.id !== 'v3'), '回溯题不能是 hidden');
+});
+
+/* ---------- 学单词（英语从零开始） ---------- */
+
+const wordFakeEntries = [
+  { word: 'cat', gloss: '猫', pos: 'n.', example: 'The cat is small.', example_cn: '这只猫很小。', hook: 'c-a-t' },
+  { word: 'dog', gloss: '狗', pos: 'n.', example: 'The dog is big.', example_cn: '这只狗很大。', hook: 'o 读“奥”' },
+  { word: 'bird', gloss: '鸟', pos: 'n.', example: 'A bird can fly.', example_cn: '一只鸟会飞。', hook: 'ir 读“”' },
+  { word: 'apple', gloss: '苹果', pos: 'n.', example: 'The apple is red.', example_cn: '这个苹果是红色的。', hook: '阿婆吃苹果' },
+  { word: 'book', gloss: '书', pos: 'n.', example: 'This is a book.', example_cn: '这是一本书。', hook: 'oo 读“”' },
+  { word: 'pen', gloss: '钢笔', pos: 'n.', example: 'This is my pen.', example_cn: '这是我的钢笔。', hook: 'p 读“拍”' },
+];
+
+test('学单词：起步 100 词真实数据——100 个不重复、都有钩子、每个词都能拼出释义', () => {
+  const starter = loadJSON('words/english-starter-100.json');
+  const bank = loadJSON('words/english-words.json');
+  assert.equal(starter.length, 100);
+  assert.equal(new Set(starter.map((e) => e.word)).size, 100);
+  assert.equal(WORD_STARTER_TOTAL, 100);
+  const joined = joinStarterWords(starter, bank);
+  assert.equal(joined.length, 100);
+  for (const e of joined) {
+    assert.ok(e.word, '词不能为空');
+    assert.ok(e.hook && e.hook.length <= 40, `${e.word} 的钩子要有一句、不超过 40 字`);
+    assert.ok(e.gloss, `${e.word} 拼不出中文释义`);
+    assert.ok(e.example, `${e.word} 拼不出例句`);
+  }
+  // 起步表里词库没有的那 34 个基础词（人称、be 动词、冠词、打招呼）必须自带释义和例句
+  const byWord = new Map(bank.map((e) => [e.word, e]));
+  const inline = starter.filter((e) => !byWord.has(e.word));
+  assert.equal(inline.length, 34);
+  for (const e of inline) {
+    assert.ok(e.gloss && e.example && e.example_cn, `${e.word} 不在词库里，必须自带释义和例句`);
+  }
+  // 顺序是教学顺序：人称代词在前，be 动词紧跟其后
+  const words = joined.map((e) => e.word);
+  assert.deepEqual(words.slice(0, 7), ['I', 'you', 'he', 'she', 'it', 'we', 'they']);
+  assert.deepEqual(words.slice(7, 10), ['am', 'is', 'are']);
+});
+
+test('学单词：新档自带词卡状态字段', () => {
+  const s = defaultState();
+  assert.deepEqual(s.wordCards, {});
+  assert.equal(s.wordPlacement, null);
+  assert.equal(s.wordDaily, null);
+});
+
+test('学单词：摸底会的词进 1 盒、3 天后复查，不会的留在待学队列', () => {
+  const s = defaultState();
+  applyPlacement(s, ['cat', 'dog'], '2026-11-29');
+  assert.equal(s.wordPlacement.done, true);
+  assert.deepEqual(s.wordCards.cat, { box: 1, due: '2026-12-02', learnedAt: '2026-11-29' });
+  assert.equal(s.wordCards.bird, undefined);
+  const plan = todayWordPlan(s, wordFakeEntries, '2026-11-29');
+  assert.deepEqual(plan.review, []);
+  assert.deepEqual(plan.newWords.map((e) => e.word), ['bird', 'apple', 'book', 'pen']);
+});
+
+test('学单词：当天计划先复习到期的、再学 5 个新词', () => {
+  const s = defaultState();
+  applyPlacement(s, ['cat'], '2026-11-29');
+  // cat 3 天后到期：12-02 当天它就是复习项，排在新词前面
+  const plan = todayWordPlan(s, wordFakeEntries, '2026-12-02');
+  assert.deepEqual(plan.review.map((e) => e.word), ['cat']);
+  assert.deepEqual(plan.newWords.map((e) => e.word), ['dog', 'bird', 'apple', 'book', 'pen']);
+  assert.equal(plan.newWords.length, WORDS_PER_DAY);
+});
+
+test('学单词：盒子间隔——全对升盒、错了回 0 盒、3 盒封顶', () => {
+  const s = defaultState();
+  // 按到期日一路答对：11-29 学会（1 盒，3 天后复查）→ 12-02（2 盒，7 天后）→ 12-09（3 盒，14 天后）
+  recordWordCard(s, 'cat', true, '2026-11-29');
+  assert.deepEqual(s.wordCards.cat, { box: 1, due: '2026-12-02', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 1);
+  recordWordCard(s, 'cat', true, '2026-12-02');
+  assert.deepEqual(s.wordCards.cat, { box: 2, due: '2026-12-09', learnedAt: '2026-11-29' });
+  recordWordCard(s, 'cat', true, '2026-12-09');
+  assert.deepEqual(s.wordCards.cat, { box: 3, due: '2026-12-23', learnedAt: '2026-11-29' });
+  recordWordCard(s, 'cat', true, '2026-12-23');
+  assert.equal(s.wordCards.cat.box, 3, '3 盒封顶，不会再升');
+  assert.equal(s.wordCards.cat.due, '2027-01-06');
+  recordWordCard(s, 'dog', false, '2026-11-29');
+  assert.deepEqual(s.wordCards.dog, { box: 0, due: '2026-11-30', learnedAt: '2026-11-29' });
+  assert.equal(s.points, 4, '错了不给分，全对才给');
+});
+
+test('学单词：三方向考题——每道 4 个选项、恰好一个正确、选项不重复', () => {
+  const entry = wordFakeEntries[0];
+  for (const mode of ['en-cn', 'cn-en', 'listen']) {
+    const q = buildWordQuiz(entry, wordFakeEntries, mode);
+    assert.equal(q.options.length, 4, `${mode} 应有 4 个选项`);
+    assert.equal(q.options.filter((o) => o.correct).length, 1, `${mode} 应恰好一个正确`);
+    assert.equal(new Set(q.options.map((o) => o.text)).size, 4, `${mode} 选项不能重复`);
+    assert.ok(q.options.some((o) => o.correct && o.text === q.answer), `${mode} 正确项要和答案一致`);
+  }
+  const enCn = buildWordQuiz(entry, wordFakeEntries, 'en-cn');
+  assert.equal(enCn.prompt, 'cat');
+  assert.equal(enCn.answer, '猫');
+  const listen = buildWordQuiz(entry, wordFakeEntries, 'listen');
+  assert.equal(listen.prompt, '', '听音题不能把单词显示出来');
+  assert.equal(listen.speak, 'cat');
+});
+
+test('学单词：进度统计与当天计数', () => {
+  const s = defaultState();
+  applyPlacement(s, ['cat', 'dog'], '2026-11-29');
+  recordWordCard(s, 'cat', true, '2026-11-29');
+  recordWordCard(s, 'cat', true, '2026-11-30');
+  recordWordCard(s, 'cat', true, '2026-12-03');
+  const st = wordStats(s, 100, '2026-12-03');
+  assert.equal(st.learned, 2);
+  assert.equal(st.mastered, 1, 'cat 到 3 盒算掌握，dog 还在 1 盒');
+  assert.equal(st.dueToday, 1, 'dog 12-02 到期，12-03 当天待复习');
+  countWordLearned(s, true, '2026-12-03');
+  countWordLearned(s, false, '2026-12-03');
+  assert.deepEqual(s.wordDaily, { date: '2026-12-03', newLearned: 1, reviewed: 1 });
+  ensureWordDaily(s, '2026-12-04');
+  assert.deepEqual(s.wordDaily, { date: '2026-12-04', newLearned: 0, reviewed: 0 }, '换天清零');
 });

@@ -35,6 +35,31 @@ export async function loadQuestionGroups() {
   return groupsPromise;
 }
 
+/** 英语词库（data/words/english-words.json，858 条）与起步 100 词表。 */
+let wordsPromise = null;
+export function loadWords() {
+  if (!wordsPromise) {
+    wordsPromise = (async () => {
+      const index = await loadIndex();
+      const v = String(index.generatedAt || '').slice(0, 10).replace(/-/g, '');
+      return getJSON('words/english-words.json', v);
+    })();
+  }
+  return wordsPromise;
+}
+
+let starterPromise = null;
+export function loadStarterWords() {
+  if (!starterPromise) {
+    starterPromise = (async () => {
+      const index = await loadIndex();
+      const v = String(index.generatedAt || '').slice(0, 10).replace(/-/g, '');
+      return getJSON('words/english-starter-100.json', v);
+    })();
+  }
+  return starterPromise;
+}
+
 export async function loadSubject(id) {
   if (cache.has(id)) return cache.get(id);
   const index = await loadIndex();
