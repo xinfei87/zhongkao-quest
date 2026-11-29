@@ -4,6 +4,30 @@ export const esc = (s = '') =>
 
 export const pad2 = (n) => String(n).padStart(2, '0');
 
+/** 内容更新时间：把 index.json 的 generatedAt（UTC）转成北京时间 "2026-11-29 18:39"。
+ * 首页版本行用它，家长一眼就能确认 iPad 上的题库是不是最新。非法/空值返回 ''。 */
+export function formatUpdateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(d);
+  const get = (t) => parts.find((x) => x.type === t)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
+}
+
+/** 首页版本行文案：有版本就显示“版本 zkq-v6 · 内容更新于 2026-11-29 18:39”，
+ * 只有时间就只显示时间，两样都没有返回 ''（不渲染这行）。 */
+export function versionLine(index = {}) {
+  const time = formatUpdateTime(index.generatedAt);
+  const v = (index.version || '').trim();
+  if (v && time) return `版本 ${v} · 内容更新于 ${time}`;
+  if (time) return `内容更新于 ${time}`;
+  return '';
+}
+
 /** 本地时区的 YYYY-MM-DD（不能用 toISOString，那会偏到 UTC） */
 export function dayKey(d = new Date()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;

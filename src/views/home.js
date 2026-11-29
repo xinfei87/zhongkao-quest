@@ -1,4 +1,4 @@
-import { dayKey, esc } from '../util.js';
+import { dayKey, esc, versionLine } from '../util.js';
 import { pickSubject, weekStats } from '../engine/scheduler.js';
 import { saveState } from '../store/local.js';
 
@@ -79,6 +79,7 @@ export function renderHome(app, root) {
           <span class="chip">${x.questionCount} 题</span>
         </div>`).join('')}
       <p class="hint" style="margin-top:12px">共 ${app.index.totalTopics} 个考点、${app.index.totalQuestions} 道题，全部来自开源知识图谱与题库，可按章节自由选择。</p>
+      ${versionLine(app.index) ? `<p class="hint" style="margin-top:8px">${esc(versionLine(app.index))}</p>` : ''}
       <p class="hint" style="margin-top:8px">我是老师？<a href="#/teacher">点这里查看学生进度（需家长分享码，只读）</a></p>
     </div>
   `;
