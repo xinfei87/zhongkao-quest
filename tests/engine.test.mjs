@@ -228,7 +228,7 @@ test('收关：连击按天累加，同日不重复加', () => {
 // ---- V2：实验室匹配（全量审计后的收紧规则） ----
 import { labForTopic } from '../src/labs.js';
 import { buildHintLevels } from '../src/engine/hints.js';
-import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_CHAIN_MAX, buildArkModelChain, TEACHER_ARK_ENDPOINT } from '../src/engine/teacher.js';
+import { buildTeacherUserText, TEACHER_SYSTEM_PROMPT, TEACHER_DEFAULT_MODEL, TEACHER_FALLBACK_MODEL, TEACHER_MAX_STUDENT_TURNS, askTeacher, askTeacherFollowUp, buildTeacherFollowUpContents, buildTeacherFollowUpSystemPrompt, serializeTeacherThread, parseTeacherThread, readTeacherThread, writeTeacherThread, isValidTeacherKey, buildTeacherMessages, buildArkMessages, getTeacherProvider, saveTeacherProvider, getArkModel, saveArkKey, isValidArkKey, hasAnyTeacherKey, TEACHER_ARK_DEFAULT_MODEL, TEACHER_ARK_MODELS, TEACHER_ARK_CHAIN_MAX, buildArkModelChain, TEACHER_ARK_ENDPOINT, testTeacherConnection, classifyTeacherTestError, teacherTestMessage } from '../src/engine/teacher.js';
 import { createTeacherShare, decodeTeacherShare } from '../src/store/teacherShare.js';
 import { encodeState } from '../src/store/sync.js';
 import { computeToday, computeTrend, computeTeacherUse, computeWeakTop, masteryHTML } from '../src/views/dashboard.js';
@@ -1002,6 +1002,77 @@ test('火山轮换：主模型 429 后自动换下一个成功；网络异常不
   );
 });
 
+// ---- 家长入口“测试一下” ----
+test('测试按钮：火山通了报出用的模型；401 报 Key 不对；网络异常报连不上', async () => {
+  const arkOk = async (url, opts) => ({
+    ok: true, status: 200,
+    json: async () => ({ choices: [{ message: { content: '你好' } }] }),
+  });
+  const storage = memStore();
+  saveTeacherProvider(storage, 'ark');
+  saveArkKey(storage, '11111111-2222-3333-4444-555555555555');
+  const r1 = await testTeacherConnection({ storage, fetchImpl: arkOk });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.provider, 'ark');
+  assert.equal(r1.model, TEACHER_ARK_DEFAULT_MODEL);
+  assert.equal(r1.reply, '你好');
+  assert.ok(teacherTestMessage(r1).includes('通了'));
+  assert.ok(teacherTestMessage(r1).includes(TEACHER_ARK_DEFAULT_MODEL));
+
+  // Key 不对：401 不轮换，直接报 HTTP_401
+  const r2 = await testTeacherConnection({ storage, fetchImpl: async () => ({ ok: false, status: 401 }) });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.code, 'HTTP_401');
+  assert.ok(teacherTestMessage(r2).includes('Key 不对'));
+
+  // 网络不通：fetch 抛 TypeError，报 NETWORK（不重试）
+  const r3 = await testTeacherConnection({ storage, fetchImpl: async () => { throw new TypeError('fetch failed'); } });
+  assert.equal(r3.code, 'NETWORK');
+  assert.ok(teacherTestMessage(r3).includes('连不上火山'));
+
+  // 没填 Key：报 NO_KEY
+  const empty = memStore();
+  saveTeacherProvider(empty, 'ark');
+  const r4 = await testTeacherConnection({ storage: empty, fetchImpl: arkOk });
+  assert.equal(r4.code, 'NO_KEY');
+  assert.ok(teacherTestMessage(r4).includes('还没填 Key'));
+
+  // 主模型 429，自动换下一个成功，报出真正用的模型
+  const seen = [];
+  const rotate = async (url, opts) => {
+    const m = JSON.parse(opts.body).model;
+    seen.push(m);
+    if (m === TEACHER_ARK_DEFAULT_MODEL) return { ok: false, status: 429 };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '你好' } }] }) };
+  };
+  const r5 = await testTeacherConnection({ storage, fetchImpl: rotate });
+  assert.equal(r5.ok, true);
+  assert.equal(r5.model, 'doubao-seed-evolving');
+  assert.deepEqual(seen.slice(0, 2), [TEACHER_ARK_DEFAULT_MODEL, 'doubao-seed-evolving']);
+});
+
+test('测试按钮：错误分类——5xx、超时、Gemini 也能测', async () => {
+  assert.equal(classifyTeacherTestError(new Error('HTTP_500')), 'HTTP_5xx');
+  assert.equal(classifyTeacherTestError(new Error('HTTP_503')), 'HTTP_5xx');
+  const abort = new Error('aborted');
+  abort.name = 'AbortError';
+  assert.equal(classifyTeacherTestError(abort), 'NETWORK');
+  assert.equal(classifyTeacherTestError(new Error('???')), 'UNKNOWN');
+
+  const storage = memStore();
+  saveTeacherProvider(storage, 'gemini');
+  storage.setItem('zkq_teacher_key', 'test-key');
+  const gemOk = async () => ({
+    ok: true, status: 200,
+    json: async () => ({ candidates: [{ content: { parts: [{ text: '你好' }] } }] }),
+  });
+  const r = await testTeacherConnection({ storage, fetchImpl: gemOk });
+  assert.equal(r.ok, true);
+  assert.equal(r.provider, 'gemini');
+  assert.equal(r.model, TEACHER_DEFAULT_MODEL);
+  assert.ok(teacherTestMessage(r).includes('通了'));
+});
+
 // ---- 轮着显示（题组） ----
 test('轮着显示：相似度算法与 Python difflib 一致', () => {
   // 数值是 Python difflib.SequenceMatcher(None, a, b).ratio() 的实测值
@@ -1035,7 +1106,7 @@ test('轮着显示：题组索引双向搭子、hidden 不进搭子', () => {
   assert.equal(isPickable('a1', EMPTY_GROUPS, new Set(['a2'])), true);
 });
 
-test('轮着显示：真数据文件——338 对、0 道真重复、4 道写作专题题干已写明单元', () => {
+test('轮着显示：真数据文件——338 对、0 道真重复、9 道写作专题题干已写明单元', () => {
   const groups = loadJSON('question-groups.json');
   assert.equal(groups.version, 1);
   assert.deepEqual(groups.hidden, []);
