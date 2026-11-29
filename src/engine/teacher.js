@@ -85,7 +85,7 @@ export function hasTeacherKey(storage) {
 }
 
 /** Key 看起来像 Gemini Key：去空格后以 AQ. 开头、长度大于 20。
- * 解密包里用这条口径（见 siteauth.js）。
+ * 口令门认两种 Key，用 isValidGateKey（见下）；这里只做 Gemini 那一半的格式检查。
  * 注意：这只是格式检查，不是联网验证——贴错 Key 进站后问老师会报 NO_KEY/HTTP_401。 */
 export function isValidTeacherKey(key) {
   const k = typeof key === 'string' ? key.trim() : '';

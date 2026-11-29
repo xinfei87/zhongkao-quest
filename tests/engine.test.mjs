@@ -706,11 +706,9 @@ test('V2.4 追问走接口：发出的 contents 交替、404 回落；空 thread
   assert.equal(calls, 2);
 });
 
-/* ---------- V2.5 全站口令 + 共享 Key ---------- */
-import { SITE_ACCOUNT, isSiteAccount, isSiteAuthed, markSiteAuthed, encryptSharedKey, decryptSharedKey, loadSharedPack } from '../src/engine/siteauth.js';
+/* ---------- T7 分享码快照脱敏 ---------- */
 import { stripStateForShare } from '../src/store/teacherShare.js';
 
-const FAKE_KEY = 'AQ.test-teacher-key-1234567890abcdef';
 const FAKE_STATE = {
   version: 1,
   profile: { name: '孩子', pin: '1234', dailyQuestions: 12, dailyGoalMinutes: 30 },
@@ -720,34 +718,7 @@ const FAKE_STATE = {
   sessions: [{ date: '2026-11-27', subject: 'math', minutes: 30, correct: 9, total: 12, points: 90 }],
 };
 
-test('V2.5 共享 Key：加密→解密 round-trip（Key + 孩子进度快照）', async () => {
-  const pack = await encryptSharedKey(FAKE_KEY, 'teacher-pw-123', FAKE_STATE);
-  assert.equal(pack.v, 1);
-  assert.ok(pack.salt && pack.iv && pack.data);
-  // 包是纯 JSON，能直接存进 data/shared-key.json
-  assert.equal(JSON.parse(JSON.stringify(pack)).data, pack.data);
-  const back = await decryptSharedKey(pack, 'teacher-pw-123');
-  assert.equal(back.key, FAKE_KEY);
-  assert.equal(back.state.points, 250);
-  assert.equal(back.state.wrongBook.length, 1);
-  assert.equal(back.state.wrongBook[0].questionId, 'q1');
-  // 两次加密 salt/iv 不同（随机），密文不一样但都能解
-  const pack2 = await encryptSharedKey(FAKE_KEY, 'teacher-pw-123', FAKE_STATE);
-  assert.notEqual(pack2.data, pack.data);
-  const back2 = await decryptSharedKey(pack2, 'teacher-pw-123');
-  assert.equal(back2.key, FAKE_KEY);
-  assert.equal(back2.state.points, 250);
-  // 不带快照的包：state 是 null
-  const noState = await decryptSharedKey(await encryptSharedKey(FAKE_KEY, 'teacher-pw-123'), 'teacher-pw-123');
-  assert.equal(noState.key, FAKE_KEY);
-  assert.equal(noState.state, null);
-  // 不压缩的包也能解（没 CompressionStream 的环境走这条路）
-  const plain = await decryptSharedKey(await encryptSharedKey(FAKE_KEY, 'teacher-pw-123', FAKE_STATE, { compress: false }), 'teacher-pw-123');
-  assert.equal(plain.key, FAKE_KEY);
-  assert.equal(plain.state.points, 250);
-});
-
-test('V2.5 快照脱敏：PIN 被换掉、Key 不进快照，错题本留着', () => {
+test('T7 分享码快照脱敏：PIN 被换掉、Key 不进快照，错题本留着', () => {
   const stripped = stripStateForShare({ ...FAKE_STATE, teacherKey: 'AQ.should-not-be-here-1234567890' });
   assert.notEqual(stripped.profile.pin, '1234');
   assert.match(stripped.profile.pin, /^\d{8}$/);
@@ -756,49 +727,10 @@ test('V2.5 快照脱敏：PIN 被换掉、Key 不进快照，错题本留着', (
   assert.equal(stripped.points, 250);
   // 两次脱敏 PIN 各不相同（随机）
   assert.notEqual(stripStateForShare(FAKE_STATE).profile.pin, stripped.profile.pin);
-  // 共享包（keepPin:true）保留真 PIN：家长在手机/电脑登录后用这个 PIN 进家长入口
+  // keepPin:true 是共享包时代的遗留选项（现已无人调用，留着备用）：为真时保留真 PIN
   const packed = stripStateForShare(FAKE_STATE, { keepPin: true });
   assert.equal(packed.profile.pin, '1234');
   assert.equal(packed.wrongBook.length, 1);
-});
-
-test('V2.5 共享 Key：错口令解密失败；篡改密文解密失败', async () => {
-  const pack = await encryptSharedKey(FAKE_KEY, 'teacher-pw-123', FAKE_STATE);
-  await assert.rejects(decryptSharedKey(pack, 'wrong-password'), /口令不对或包已损坏/);
-  const tampered = { ...pack, data: pack.data.slice(0, -4) + 'AAAA' };
-  await assert.rejects(decryptSharedKey(tampered, 'teacher-pw-123'), /口令不对或包已损坏/);
-  // 解出的不是 AQ. 开头的 Key 也按口令不对处理（不是把原始错误往外抛）
-  const bad = await encryptSharedKey('hello-not-a-key', 'teacher-pw-123');
-  await assert.rejects(decryptSharedKey(bad, 'teacher-pw-123'), /口令不对或包已损坏/);
-});
-
-test('V2.5 共享 Key：包格式不对报“包还没生成/包已损坏”，不抛未处理异常', async () => {
-  await assert.rejects(decryptSharedKey(null, 'x'), /包还没生成/);
-  await assert.rejects(decryptSharedKey({ v: 1, salt: '', iv: '', data: '' }, 'x'), /包还没生成/);
-  await assert.rejects(decryptSharedKey({ v: 1 }, 'x'), /包还没生成/);
-  await assert.rejects(decryptSharedKey({ v: 1, salt: '!!!', iv: '!!!', data: '!!!' }, 'x'), /包已损坏/);
-  // loadSharedPack：404 和取不到都按“包还没生成”报
-  const notFound = async () => ({ ok: false, status: 404 });
-  await assert.rejects(loadSharedPack(notFound), /包还没生成/);
-  const throwing = async () => { throw new Error('network down'); };
-  await assert.rejects(loadSharedPack(throwing), /包还没生成/);
-  const good = async () => ({ ok: true, json: async () => ({ v: 1, salt: 'c2FsdA==', iv: 'aXY=', data: 'ZGF0YQ==' }) });
-  const pack = await loadSharedPack(good);
-  assert.equal(pack.v, 1);
-});
-
-test('V2.5 全站口令：账号必须是 test；登录标记读写', () => {
-  assert.equal(SITE_ACCOUNT, 'test');
-  assert.equal(isSiteAccount('test'), true);
-  assert.equal(isSiteAccount(' test '), true);
-  assert.equal(isSiteAccount('teacher'), false);
-  assert.equal(isSiteAccount(''), false);
-  assert.equal(isSiteAccount(null), false);
-  const storage = memStore();
-  assert.equal(isSiteAuthed(storage), false);
-  markSiteAuthed(storage, '2026-11-27');
-  assert.equal(isSiteAuthed(storage), true);
-  assert.equal(storage.getItem('zkq_auth'), '2026-11-27');
 });
 
 test('V2.7 登录页重新贴 Key：只有 AQ. 开头、够长的串才算 Key', () => {
